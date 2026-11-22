@@ -40,6 +40,7 @@
       : (navigator.languages || [navigator.language || 'en']).map(l => String(l).slice(0, 2).toLowerCase())
           .find(l => E.LANGS[l] || (window.VISTR_I18N || {})[l]) || 'en',
     screen: null,
+    classroom: null,     // { teacher, taught[], joined[] } from /api/classes/mine, once signed in live
     match: null,
     events: null,
     game: null,         // { current, draft[], changed, focus, locked, seq, chain[] }
@@ -662,7 +663,7 @@
       const r = await api('POST', '/api/auth/memoryq', { code: h.code });
       signedIn(r, r.remember !== false);
       if (r.isNew) showWelcome(true);
-      else { showHome(); toast(t("You're online as Player {p}.", { p: r.player.code })); }
+      else goMain(t("You're online as Player {p}.", { p: r.player.code }));
     };
     af.onsubmit = e => {
       e.preventDefault();
@@ -695,7 +696,7 @@
     };
     fi.onsubmit = e => {
       e.preventDefault();
-      guard(async () => { signedIn(await api('POST', '/api/auth/id', { code: fi.code.value.trim(), email: fi.email.value.trim(), remember: rem() ? 1 : 0 }), rem()); showHome(); toast(t("You're online as Player {p}.", { p: S.player.code })); });
+      guard(async () => { signedIn(await api('POST', '/api/auth/id', { code: fi.code.value.trim(), email: fi.email.value.trim(), remember: rem() ? 1 : 0 }), rem()); goMain(t("You're online as Player {p}.", { p: S.player.code })); });
     };
     fe.onsubmit = e => {
       e.preventDefault();
@@ -703,7 +704,7 @@
         const r = await api('POST', '/api/auth/register', { email: fe.email.value.trim(), name: fe.name.value.trim(), remember: rem() ? 1 : 0, native: isNative ? 1 : 0 });
         signedIn(r, rem());
         if (r.isNew) showWelcome(true);            // new player: show their new ID
-        else { showHome(); toast(t("Welcome back, Player {p}. You're online.", { p: r.player.code })); }
+        else goMain(t("Welcome back, Player {p}. You're online.", { p: r.player.code }));
       });
     };
     app.onclick = e => {
@@ -731,6 +732,16 @@
     app.onclick = e => { if (e.target.closest('[data-action]')?.dataset.action === 'continue') showHome(); };
   }
 
+  // Freshly online: teachers land on Blackboard, everyone else on the normal home screen.
+  // (Mid-session "go home" taps - after a game, leaving a match, etc. - stay on the normal
+  // screen the person was already using; only this first landing chooses between the two.)
+  async function goMain(toastMsg) {
+    if (S.mode === 'live' && S.token) {
+      try { const r = await api('GET', '/api/classes/mine'); S.classroom = r; if (r.teacher) { await Blackboard.show(); if (toastMsg) toast(toastMsg); return; } } catch (_) {}
+    }
+    showHome();
+    if (toastMsg) toast(toastMsg);
+  }
   function showHome() {
     mount('home', 'home');
     let wLen = null, wInt = null;   // the two scroll pickers (they drive the hidden buttons below)
@@ -792,6 +803,20 @@
       if (a === 'delete-id') { const df = $('[data-form=delete]'); df.hidden = false; btn.hidden = true; df.code.focus(); }
       if (a === 'keep-id') { const df = $('[data-form=delete]'); df.hidden = true; df.reset(); $('[data-action=delete-id]').hidden = false; }
       if (a === 'link-mq') location.href = memoryqLogin(true);
+      if (a === 'play-assignment') guard(async () => {
+        S.level = Number(btn.dataset.level); saved('vistr.level', S.level);
+        S.intensity = btn.dataset.intensity; saved('vistr.intensity', S.intensity);
+        if (btn.dataset.lang && E.LANGS[btn.dataset.lang]) {
+          S.lang = btn.dataset.lang; saved('vistr.lang', S.lang);
+          document.documentElement.lang = S.lang; document.documentElement.dir = E.LANGS[S.lang]?.rtl ? 'rtl' : 'ltr';
+        }
+        await startSolo(S.level);
+      });
+    };
+    const jf = $('[data-form=join-class]');
+    if (jf) jf.onsubmit = e => {
+      e.preventDefault();
+      guard(async () => { const r = await api('POST', '/api/class/join', { code: jf.code.value }); jf.reset(); toast(t('Joined {n}.', { n: r.name })); await Classroom.show(); });
     };
     const lc = $('[data-link-card]');   // a Player ID not yet linked to a Memoryq account: invite to link it
     if (lc) lc.hidden = !(live && S.player && S.player.mq === '' && !isNative);
@@ -818,6 +843,7 @@
     renderPlayers();
     if (!live) return;
     Record.show();
+    Classroom.show();
     S.clockTimer = setInterval(renderClocks, 1000);
     api('GET', `/api/players?lang=${glang()}`).then(r => {
       S.players = r.players; S.lobby = r.lobby; S.playersSkew = r.serverNow - Date.now();
@@ -1648,7 +1674,7 @@
       S.mode = 'standalone'; saved('vistr.mode', 'standalone');
       showSignIn(); toast(t('You signed in on another device, so this one was signed out.')); return;
     }
-    if (await signInWithKnownId()) { showHome(); toast(t("You're online as Player {p}.", { p: S.player.code })); }
+    if (await signInWithKnownId()) goMain(t("You're online as Player {p}.", { p: S.player.code }));
     else showSignIn();
   }
 
@@ -1894,6 +1920,7 @@
       if (a === 'menu') return Menu.open();
       const busy = S.screen === 'game' || S.screen === 'ready';
       if (a === 'home') { reader.close(); if (!busy && S.screen !== 'home' && S.screen !== 'signin') showHome(); return; }
+      if (a === 'blackboard') { if (busy) return toast(t('Finish or end this round first.')); reader.close(); Blackboard.show(); return; }
       if (a === 'toggle-net') {
         if (busy) return toast(t('Finish or end this round first.'));
         reader.close();
@@ -1989,6 +2016,179 @@
     } catch (_) { /* offline: as it was */ }
   }
 
+  // ───────────────────────── Blackboard: classes, groups, assignments ─────────────────────────
+  // A teacher is any signed-in player who has created at least one class. The student side (joined
+  // classes + a "join a class" form) lives on the home screen; the teacher side is its own screen.
+  const Classroom = {
+    async show() {
+      if (S.mode !== 'live' || !S.token) return;
+      try {
+        const r = await api('GET', '/api/classes/mine');
+        S.classroom = r;
+        this.renderJoined(r.joined || []);
+        const pill = $('[data-bar=blackboard]'); if (pill) pill.hidden = !r.teacher;
+      } catch (_) { /* no classroom yet, or offline: card stays hidden */ }
+    },
+    renderJoined(joined) {
+      const card = $('[data-classes-card]'); if (!card) return;
+      card.hidden = !joined.length;
+      $('[data-my-classes]', card).innerHTML = joined.map(c => `
+        <div class="my-class">
+          <b>${esc(c.name)}</b>
+          <span class="hint">${c.group ? t('Group {l}', { l: c.group.letter }) : t('Not yet in a group')}</span>
+          ${c.assignment
+            ? (c.assignment.live
+              ? `<button class="btn primary" type="button" data-action="play-assignment" data-level="${esc(c.assignment.level)}" data-intensity="${esc(c.assignment.intensity)}" data-lang="${esc(c.assignment.lang)}">${t('Play: {n} letters, {i}', { n: c.assignment.level, i: ilabel(c.assignment.intensity) })}</button>`
+              : `<span class="hint">${t('Assignment closed - ask your teacher to open it')}</span>`)
+            : ''}
+        </div>`).join('');
+    },
+  };
+  const Blackboard = {
+    classes: [], openId: null, bound: false,
+    async show() {
+      mount('blackboard', 'blackboard');
+      this.bind();
+      await guard(() => this.refresh());
+      this.renderList();
+    },
+    async refresh() {
+      const r = await api('GET', '/api/classes/mine');
+      S.classroom = r;
+      this.classes = r.taught || [];
+    },
+    setClass(c) {
+      const i = this.classes.findIndex(x => x.id === c.id);
+      if (i >= 0) this.classes[i] = c; else this.classes.push(c);
+    },
+    renderList() {
+      const box = $('[data-bb-classes]'); if (!box) return;
+      box.innerHTML = this.classes.length ? this.classes.map(c => `
+        <div class="bb-class">
+          <button type="button" class="bb-class-head" data-action="bb-open" data-id="${esc(c.id)}">
+            <b>${esc(c.name)}</b><span class="bb-code">${t('Code: {c}', { c: c.code })}</span><span class="bb-count">${t('{n} students', { n: c.members.length })}</span>
+          </button>
+          ${this.openId === c.id ? this.detailHtml(c) : ''}
+        </div>`).join('')
+        : `<p class="hint">${t('No classes yet. Create one below and share its code with your students.')}</p>`;
+    },
+    detailHtml(c) {
+      const ungrouped = c.members.filter(m => !m.groupId);
+      return `
+        <div class="bb-class-body">
+          <div class="bb-row">
+            <form class="inline" data-rename="${esc(c.id)}"><input name="name" value="${esc(c.name)}" maxlength="80" required><button class="btn" type="submit">${t('Rename')}</button></form>
+            <button class="btn danger" type="button" data-action="bb-delete" data-id="${esc(c.id)}">${t('Delete class')}</button>
+          </div>
+          <div class="bb-groups">
+            ${c.groups.map(g => this.groupHtml(c, g)).join('') || `<p class="hint">${t('No groups yet.')}</p>`}
+          </div>
+          <form class="inline" data-addgroup="${esc(c.id)}">
+            <input name="letter" maxlength="1" placeholder="${esc(t('Letter'))}" title="${esc(t('Letter (optional) - leave blank to pick the next free one'))}" style="max-width:70px">
+            <button class="btn" type="submit">${t('Add group')}</button>
+          </form>
+          ${ungrouped.length ? `
+          <div class="bb-ungrouped">
+            <p class="hint">${t('Not yet in a group:')}</p>
+            ${ungrouped.map(m => this.memberRow(c, m)).join('')}
+          </div>` : ''}
+        </div>`;
+    },
+    memberRow(c, m, exceptGroupId) {
+      return `
+        <div class="bb-member">
+          <span>${esc(m.name || t('Player {p}', { p: m.code }))}</span>
+          <select data-move="${esc(c.id)}" data-player="${esc(m.id)}">
+            <option value="">${exceptGroupId ? t('Move out') : t('Move to…')}</option>
+            ${c.groups.filter(g => g.id !== exceptGroupId).map(g => `<option value="${esc(g.id)}">${esc(t('Group {l}', { l: g.letter }))}</option>`).join('')}
+          </select>
+        </div>`;
+    },
+    groupHtml(c, g) {
+      const a = c.assignments.find(x => x.groupId === g.id);
+      const members = c.members.filter(m => m.groupId === g.id);
+      return `
+        <div class="bb-group">
+          <div class="bb-group-head">
+            <b>${esc(t('Group {l}', { l: g.letter }))}</b><span>${t('{n} students', { n: members.length })}</span>
+            <button class="btn quiet" type="button" data-action="bb-remove-group" data-class="${esc(c.id)}" data-group="${esc(g.id)}">${t('Remove')}</button>
+          </div>
+          <div class="bb-members">
+            ${members.map(m => this.memberRow(c, m, g.id)).join('') || `<p class="hint">${t('No students in this group yet.')}</p>`}
+          </div>
+          <form class="bb-assignment" data-assign="${esc(c.id)}" data-group="${esc(g.id)}">
+            <select name="level">${[4, 5, 6, 7].map(n => `<option value="${n}" ${a?.level === n ? 'selected' : ''}>${t('{n} letters', { n })}</option>`).join('')}</select>
+            <select name="intensity">${['learner', 'intermediate', 'advanced'].map(v => `<option value="${v}" ${a?.intensity === v ? 'selected' : ''}>${esc(ilabel(v))}</option>`).join('')}</select>
+            <select name="lang">${Object.keys(E.LANGS).map(l => `<option value="${l}" ${a?.lang === l ? 'selected' : ''}>${esc(E.LANGS[l].name)}</option>`).join('')}</select>
+            <button class="btn" type="submit">${a ? t('Save') : t('Create assignment')}</button>
+            ${a ? `<button class="btn ${a.live ? 'primary' : ''}" type="button" data-action="bb-live" data-class="${esc(c.id)}" data-group="${esc(g.id)}" data-live="${a.live ? '0' : '1'}">${a.live ? t('Live - tap to close') : t('Closed - tap to go live')}</button>` : ''}
+          </form>
+          ${a ? `<button class="link" type="button" data-action="bb-results" data-class="${esc(c.id)}" data-group="${esc(g.id)}">${t('View results')}</button>
+          <button class="link" type="button" data-action="bb-reset" data-class="${esc(c.id)}" data-group="${esc(g.id)}">${t('Reset group results')}</button>` : ''}
+          <div class="bb-results" data-results="${esc(g.id)}" hidden></div>
+        </div>`;
+    },
+    async showResults(classId, groupId) {
+      const box = $(`[data-results="${groupId}"]`); if (!box) return;
+      if (!box.hidden) { box.hidden = true; return; }
+      const r = await api('GET', `/api/class/results?classId=${classId}&groupId=${groupId}`);
+      box.hidden = false;
+      box.innerHTML = r.rows.length
+        ? `<table class="bb-table"><tr><th>${t('Student')}</th><th>${t('Games')}</th><th>${t('Points')}</th><th>${t('Best')}</th></tr>${r.rows.map(row => `<tr><td>${esc(row.name || t('Player {p}', { p: row.code }))}</td><td>${row.games}</td><td>${row.points}</td><td>${row.best}</td></tr>`).join('')}</table>`
+        : `<p class="hint">${t('No students in this group yet.')}</p>`;
+    },
+    bind() {
+      if (this.bound) return; this.bound = true;
+      app.addEventListener('click', e => {
+        if (S.screen !== 'blackboard') return;
+        const btn = e.target.closest('[data-action]'); if (!btn) return;
+        const a = btn.dataset.action;
+        if (a === 'bb-play') return showHome();
+        if (a === 'bb-open') { this.openId = this.openId === btn.dataset.id ? null : btn.dataset.id; this.renderList(); return; }
+        if (a === 'bb-delete') return guard(async () => {
+          if (!confirm(t('Delete this class? This cannot be undone.'))) return;
+          await api('POST', '/api/class/delete', { classId: btn.dataset.id });
+          this.classes = this.classes.filter(c => c.id !== btn.dataset.id);
+          if (this.openId === btn.dataset.id) this.openId = null;
+          this.renderList();
+        });
+        if (a === 'bb-remove-group') return guard(async () => { const r = await api('POST', '/api/class/group/remove', { classId: btn.dataset.class, groupId: btn.dataset.group }); this.setClass(r.class); this.renderList(); });
+        if (a === 'bb-live') return guard(async () => { const r = await api('POST', '/api/class/assignment/live', { classId: btn.dataset.class, groupId: btn.dataset.group, live: btn.dataset.live === '1' }); this.setClass(r.class); this.renderList(); });
+        if (a === 'bb-results') return guard(() => this.showResults(btn.dataset.class, btn.dataset.group));
+        if (a === 'bb-reset') return guard(async () => {
+          if (!confirm(t("Reset this group's results? Students keep their own stats; only the group view resets."))) return;
+          await api('POST', '/api/class/group/reset', { classId: btn.dataset.class, groupId: btn.dataset.group });
+          toast(t('Group results reset.'));
+        });
+      });
+      app.addEventListener('submit', e => {
+        if (S.screen !== 'blackboard') return;
+        const f = e.target;
+        if (f.matches('[data-form=bb-new-class]')) {
+          e.preventDefault();
+          guard(async () => { const r = await api('POST', '/api/class', { name: f.name.value }); this.classes.push(r.class); this.openId = r.class.id; f.reset(); this.renderList(); });
+        } else if (f.dataset.rename) {
+          e.preventDefault();
+          guard(async () => { const r = await api('POST', '/api/class/rename', { classId: f.dataset.rename, name: f.name.value }); this.setClass(r.class); this.renderList(); toast(t('Renamed.')); });
+        } else if (f.dataset.addgroup) {
+          e.preventDefault();
+          guard(async () => { const r = await api('POST', '/api/class/group/add', { classId: f.dataset.addgroup, letter: f.letter.value }); this.setClass(r.class); this.renderList(); });
+        } else if (f.dataset.assign) {
+          e.preventDefault();
+          guard(async () => {
+            const r = await api('POST', '/api/class/assignment', { classId: f.dataset.assign, groupId: f.dataset.group, level: Number(f.level.value), intensity: f.intensity.value, lang: f.lang.value });
+            this.setClass(r.class); this.renderList(); toast(t('Assignment saved.'));
+          });
+        }
+      });
+      app.addEventListener('change', e => {
+        if (S.screen !== 'blackboard') return;
+        const sel = e.target.closest('select[data-move]'); if (!sel || !sel.value) return;
+        guard(async () => { const r = await api('POST', '/api/class/group/move', { classId: sel.dataset.move, playerId: sel.dataset.player, groupId: sel.value }); this.setClass(r.class); this.renderList(); });
+      });
+    },
+  };
+
   async function boot() {
     checkForUpdate();
     checkGames();
@@ -2015,7 +2215,7 @@
         const r = await api('POST', '/api/auth/memoryq', { code: mqCode });
         signedIn(r, r.remember !== false);
         if (r.isNew) showWelcome(true);
-        else { showHome(); toast(t("You're online as Player {p}.", { p: r.player.code })); }
+        else await goMain(t("You're online as Player {p}.", { p: r.player.code }));
         return;
       } catch (e) { toast(e.message); }
     }
@@ -2042,7 +2242,7 @@
         $('[data-myscore]').textContent = r.match.players.find(p => p.me).score;
         renderDrums(); renderChain();
       } else if (r.match?.status === 'pending') { S.match = r.match; showReady(); }
-      else showHome();
+      else await goMain();
     } catch (e) {
       if (!S.token) return; // signed out by 401
       offlineFallback();

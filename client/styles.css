@@ -456,6 +456,43 @@ dialog p { margin: 0; }
 .btn.skip.last { border-color: var(--bad); box-shadow: 0 4px 0 #b33d3d; }
 .btn.skip.last .skips-left { background: var(--bad); }
 
+/* ── Blackboard (teacher portal) ──────────────────────────────── */
+.bb-pill {
+  display: inline-flex; align-items: center; margin: 0; align-self: flex-start;
+  padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: 0.85rem;
+  background: var(--sunshine); color: var(--ink); border: 2px solid var(--sunshine); cursor: pointer;
+}
+.bb-pill[hidden] { display: none; }
+.blackboard header.bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.blackboard .headline-sm { font-size: 1.3rem; font-weight: 700; }
+.bb-classes { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.bb-class { border: 2px solid var(--line); border-radius: 14px; overflow: hidden; }
+.bb-class-head { width: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; text-align: left; background: rgba(255, 255, 255, 0.06); border: none; padding: 12px 14px; cursor: pointer; color: var(--cream); font: inherit; }
+.bb-class-head b { font-size: 1.05rem; }
+.bb-code { color: var(--sunshine); font-weight: 700; }
+.bb-count { color: var(--mute); font-size: 0.85rem; }
+.bb-class-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bb-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.bb-row form.inline { flex: 1 1 220px; min-width: 0; }
+.bb-row .btn.danger { flex: none; }
+.bb-assignment { min-width: 0; }
+.bb-assignment select { min-width: 0; max-width: 100%; }
+.bb-groups { display: flex; flex-direction: column; gap: 12px; }
+.bb-group { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.bb-group-head { display: flex; align-items: center; gap: 10px; }
+.bb-group-head b { font-size: 1.05rem; }
+.bb-group-head span { color: var(--mute); font-size: 0.85rem; }
+.bb-members, .bb-ungrouped { display: flex; flex-direction: column; gap: 6px; }
+.bb-member { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bb-member select { max-width: 160px; }
+.bb-assignment { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.bb-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.bb-table th, .bb-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.classes-card { margin-top: 14px; }
+.classes-card h2 { margin: 0 0 8px; }
+.my-class { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.my-class:last-child { border-bottom: none; }
+
 /* ── Online / Offline ─────────────────────────────── */
 /* Status badge: always says which mode you're in */
 .net-pill {

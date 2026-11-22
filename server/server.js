@@ -10,6 +10,7 @@ const draft = require('./draft');
 const chatMod = require('./chat');
 const weeklyMod = require('./weekly');
 const dailyMod = require('./daily');
+const classroomMod = require('./classroom');
 let dict;
 try {
   dict = require('./dictionary');
@@ -513,10 +514,12 @@ const daily = dailyMod.create({ store, push, adminOk, send });   // Daily Challe
 store.ready.then(() => { weekly.closeDue(); daily.closeDue(); store.pruneGuests(); }); setInterval(() => store.pruneGuests(), 24 * 3600_000).unref(); setInterval(() => daily.closeDue(), 10 * 60_000).unref();
 store.ready.then(() => weekly.closeDue()); setInterval(() => weekly.closeDue(), 10 * 60_000).unref();   // pay a finished week once
 const chat = chatMod.create({ push, store, send });   // player-to-player chat, opened when an invite is accepted
+const classroom = classroomMod.create({ store, send, dict, intensityFrom, langFrom });   // Blackboard: teacher classes, groups, assignments
 const routes = {
   ...chat.routes,
   ...weekly.routes,
   ...daily.routes,
+  ...classroom.routes,
   // Games played, for the home screen: { total, today }. Admin key adds the breakdown.
   'GET /api/stats': async (req, res, { url }) => {
     const st = store.gameStats();
