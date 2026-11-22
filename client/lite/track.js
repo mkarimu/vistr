@@ -1,7 +1,11 @@
 // Vistr Lite: who is playing?
-// - Signed in to Vistr in this browser: that Vistr ID is picked automatically and Lite just opens.
-// - Not known: the game is blurred and the person chooses: type their Vistr ID, or let this browser get its own guest ID (L-1234).
-// Either way the game then opens. Nothing personal is asked or kept (no name, email, password or IP address).
+// - Signed in to Vistr in this browser (including just now, via "Sign in with Memoryq"): that
+//   Vistr ID is picked automatically and Lite just opens.
+// - Not known: the game is blurred and the person chooses: sign in with Memoryq (same account as
+//   the main game, memoryq.com and the Memoryq app), type their Vistr ID, or let this browser get
+//   its own guest ID (L-1234).
+// Either way the game then opens. Nothing personal is asked or kept (no name, email, password or IP
+// address) unless the person chooses to sign in with Memoryq themselves.
 // If the server can't be reached, the person can still play without being counted.
 (function () {
   'use strict';
@@ -25,7 +29,8 @@
     const o = document.createElement('div');
     o.id = 'lt-gate'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
     o.innerHTML = '<div class="lt-card"><h2>Who is playing?</h2>' +
-      '<p>Type your Vistr ID so your games count on it, or let this browser get an ID of its own.</p>' +
+      '<p>Sign in with Memoryq (one account for all Vistr games), type your Vistr ID so your games count on it, or let this browser get an ID of its own.</p>' +
+      (window.MemoryqAuth ? '<button type="button" id="lt-mq" class="lt-btn">Sign in with Memoryq</button><div class="lt-or">or</div>' : '') +
       '<form id="lt-form"><input id="lt-id" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="Your Vistr ID (numbers)" aria-label="Your Vistr ID">' +
       '<button type="submit" class="lt-btn">Use my Vistr ID</button></form>' +
       '<div class="lt-or">or</div>' +
@@ -34,6 +39,8 @@
       '<button type="button" id="lt-skip" class="lt-link" hidden>Play without being counted</button></div>';
     document.body.appendChild(o);
     const err = o.querySelector('#lt-err'), skip = o.querySelector('#lt-skip');
+    const mq = o.querySelector('#lt-mq');
+    if (mq) mq.addEventListener('click', () => { location.href = window.MemoryqAuth.signInUrl(); });
     const done = () => { o.remove(); ping('open'); };
     const choose = async code => {
       err.textContent = ''; o.querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -49,6 +56,9 @@
     setTimeout(() => { const i = o.querySelector('#lt-id'); if (i) i.focus(); }, 50);
   }
 
-  function start() { if (known()) ping('open'); else gate(); }
+  async function start() {
+    if (window.MemoryqAuth) await window.MemoryqAuth.consumeReturnCode();   // back from "Sign in with Memoryq"?
+    if (known()) ping('open'); else gate();
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

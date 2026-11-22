@@ -63,8 +63,13 @@ h1 span{color:var(--y)}
 .win{position:fixed;inset:0;background:rgba(36,16,70,.92);display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px}
 .win.on{display:flex}.win .big{font-size:72px}
 .exit{margin-top:auto;background:none;border:0;color:#cbb8ff;font:inherit;font-size:14px;text-decoration:underline;cursor:pointer;padding:10px}
+.acct{position:fixed;top:8px;right:10px;font-size:13px;z-index:5}
+.acct button{background:none;border:0;color:#cbb8ff;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:6px}
+.acct span{color:#cbb8ff;opacity:.9;padding:6px}
 @media(prefers-reduced-motion:reduce){.shake{animation:none}}
 </style></head><body>
+<script src="/memoryq-auth.js"></script>
+<div class="acct" id="acct"><button type="button" id="acctBtn">Sign in</button></div>
 <div id="wrap">
 <aside class="left"><h2>Word pairs</h2><div class="plist" id="plist"></div></aside>
 <main>
@@ -88,6 +93,20 @@ h1 span{color:var(--y)}
 (function(){
   'use strict';
   var $=function(i){return document.getElementById(i)};
+  // Optional sign-in (same Vistr/Memoryq account as the main app and Lite). Never required to play.
+  (function(){
+    function getTok(){try{return localStorage.getItem('vistr.token')}catch(e){return null}}
+    function getId(){try{return localStorage.getItem('vistr.lastId')}catch(e){return null}}
+    function paint(){
+      var b=$('acctBtn');if(!b)return;
+      if(getTok()){b.textContent='Signed in'+(getId()?' as '+getId():'');b.disabled=true}
+      else{b.textContent='Sign in';b.disabled=false}
+    }
+    var b=$('acctBtn');
+    if(b)b.onclick=function(){if(window.MemoryqAuth)location.href=window.MemoryqAuth.signInUrl()};
+    if(window.MemoryqAuth){window.MemoryqAuth.consumeReturnCode().then(paint)}
+    paint();
+  })();
   var mean={},pairs=[],idx=0,left=600,tick=null,helped=false,words=[],set={},cur=[],trail=[],start='',target='',path=[],stars=0,over=false;
   try{stars=+localStorage.getItem('vistr.kids.stars')||0}catch(e){}
   function showStars(){$('stars').textContent=stars?('★ '+stars):''}
