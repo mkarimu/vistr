@@ -87,6 +87,78 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const [, live2] = await j('POST', '/api/class/assignment/live', { classId, groupId, live: false }, tt);
   ok(live2.class.assignments.find(a => a.groupId === groupId).live === false, 'teacher can turn the assignment off again');
 
+  // ── Add a known player directly, by Player ID (no class code needed) ──
+  const [, g2res] = await j('POST', '/api/class/group/add', { classId, letter: 'B' }, tt);
+  const group2 = g2res.group.id;
+  const [s19, added] = await j('POST', '/api/class/member/add', { classId, groupId: group2, code: other.player.code }, tt);
+  ok(s19 === 200 && added.class.members.some(m => m.code === other.player.code && m.groupId === group2), 'teacher adds a known player directly into a group');
+  const [s20] = await j('POST', '/api/class/member/add', { classId, groupId: group2, code: other.player.code }, st);
+  ok(s20 === 403, 'a non-teacher cannot add players directly');
+  const [s21] = await j('POST', '/api/class/member/add', { classId, groupId: group2, code: '999999' }, tt);
+  ok(s21 === 404, 'adding an unknown Player ID is refused');
+
+  // ── Pre-built roster: a named seat with its own one-student join code ──
+  const [s22, rosterRes] = await j('POST', '/api/class/roster/add', { classId, groupId: group2, name: 'Jamie' }, tt);
+  ok(s22 === 200 && rosterRes.slot && rosterRes.slot.slotCode && rosterRes.slot.name === 'Jamie', 'teacher adds a named roster seat with its own code');
+  const slotId = rosterRes.slot.id;
+  ok(rosterRes.class.members.some(m => m.id === slotId && m.slot === true && m.code === null), 'the seat shows up as an unclaimed slot, not a real player');
+  const [, rosterOpen] = await j('GET', `/api/class/roster?code=${code}`, null, tt);
+  ok(rosterOpen.open.length === 1 && rosterOpen.open[0].name === 'Jamie', 'the open roster seat is visible by the class code, before joining');
+
+  // A brand new student picks their name at join time.
+  const [, newKid] = await j('POST', '/api/auth/register', { email: 'newkid@classroom.test' });
+  const [s23, joinedByName] = await j('POST', '/api/class/join', { code, slotId }, newKid.token);
+  ok(s23 === 200 && joinedByName.ok === true, 'a new student claims the named seat by picking it at join time');
+  const [, mineKid] = await j('GET', '/api/classes/mine', null, newKid.token);
+  ok(mineKid.joined[0].group && mineKid.joined[0].group.id === group2, 'the claimed seat already has them in the right group');
+  const [, afterClaim] = await j('GET', '/api/classes/mine', null, tt);
+  const classAfterClaim = afterClaim.taught.find(c => c.id === classId);
+  ok(!classAfterClaim.members.some(m => m.id === slotId), 'the roster slot is gone once claimed');
+  ok(classAfterClaim.members.some(m => m.name === 'Jamie' && !m.slot), "the claiming student now shows the roster's name");
+
+  // A student claims a different seat directly with its own one-student code (no class code at all).
+  const [, rosterRes2] = await j('POST', '/api/class/roster/add', { classId, groupId: group2, name: 'Lee' }, tt);
+  const [, lee] = await j('POST', '/api/auth/register', { email: 'lee@classroom.test' });
+  const [s24, joinedByCode] = await j('POST', '/api/class/join', { code: rosterRes2.slot.slotCode }, lee.token);
+  ok(s24 === 200 && joinedByCode.ok === true, 'a student claims a seat directly with its own one-student code');
+
+  // Teacher can remove a seat nobody has claimed yet.
+  const [, rosterRes3] = await j('POST', '/api/class/roster/add', { classId, groupId: group2, name: 'Temp' }, tt);
+  const [s25, rmRes] = await j('POST', '/api/class/roster/remove', { classId, slotId: rosterRes3.slot.id }, tt);
+  ok(s25 === 200 && rmRes.ok === true, 'teacher can remove an unclaimed roster seat');
+
+  // ── Pause / resume a live assignment ──
+  await j('POST', '/api/class/assignment', { classId, groupId: group2, level: 4, intensity: 'learner', lang: 'en' }, tt);
+  await j('POST', '/api/class/assignment/live', { classId, groupId: group2, live: true }, tt);
+  const [, g3res] = await j('POST', '/api/class/group/add', { classId, letter: 'C' }, tt);
+  const [s26] = await j('POST', '/api/class/assignment/pause', { classId, groupId: g3res.group.id, paused: true }, tt);
+  ok(s26 === 400, 'pausing a group with no live assignment is refused');
+
+  const [s27, started] = await j('POST', '/api/match/single', { level: 4, intensity: 'learner', lang: 'en', classId, groupId: group2 }, newKid.token);
+  ok(s27 === 200 && started.match && started.match.assignmentPaused === false, 'student starts the assignment round, not paused');
+  const [s28, pauseRes] = await j('POST', '/api/class/assignment/pause', { classId, groupId: group2, paused: true }, tt);
+  ok(s28 === 200 && pauseRes.class.assignments.find(a => a.groupId === group2).paused === true, 'teacher pauses the live assignment');
+  const [s29, submitRes] = await j('POST', '/api/match/submit', { word: 'xxxx', seq: 1 }, newKid.token);
+  ok(s29 === 409 && submitRes.paused === true, "a paused assignment rejects the student's move as paused, not just wrong");
+  const [s30, hintRes] = await j('POST', '/api/match/hint', null, newKid.token);
+  ok(s30 === 409 && hintRes.paused === true, 'a hint is rejected the same way while paused');
+
+  const [s31, freeMatch] = await j('POST', '/api/match/single', { level: 4, intensity: 'learner', lang: 'en' }, ot);
+  ok(s31 === 200 && freeMatch.match.assignmentPaused === undefined, 'plain free play (no assignment) is unaffected by the pause');
+
+  const [, resumeRes] = await j('POST', '/api/class/assignment/pause', { classId, groupId: group2, paused: false }, tt);
+  ok(resumeRes.class.assignments.find(a => a.groupId === group2).paused === false, 'teacher resumes the assignment');
+
+  // ── Release results to students ──
+  const [s32] = await j('GET', `/api/class/results/mine?classId=${classId}&groupId=${group2}`, null, newKid.token);
+  ok(s32 === 404, "a student can't see group results before they're released");
+  const [, relRes] = await j('POST', '/api/class/assignment/release', { classId, groupId: group2, released: true }, tt);
+  ok(relRes.class.assignments.find(a => a.groupId === group2).resultsReleased === true, 'teacher releases results');
+  const [s33, mineResults] = await j('GET', `/api/class/results/mine?classId=${classId}&groupId=${group2}`, null, newKid.token);
+  ok(s33 === 200 && Array.isArray(mineResults.rows), 'the student now sees the group results once released');
+  const [s34] = await j('GET', `/api/class/results/mine?classId=${classId}&groupId=${group2}`, null, st);
+  ok(s34 === 404, "a student not in that group still can't see its results, even released");
+
   // Group results: a non-teacher can't see them.
   const [s12] = await j('GET', `/api/class/results?classId=${classId}&groupId=${groupId}`, null, st);
   ok(s12 === 403, 'only the teacher can view group results');
@@ -101,7 +173,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
   // Remove the group; the student falls out of it and the assignment goes with it.
   const [s15, removed] = await j('POST', '/api/class/group/remove', { classId, groupId }, tt);
-  ok(s15 === 200 && removed.ok === true && removed.class.groups.length === 0 && removed.class.assignments.length === 0, 'removing the group also clears its assignment');
+  ok(s15 === 200 && removed.ok === true && !removed.class.groups.some(g => g.id === groupId) && !removed.class.assignments.some(a => a.groupId === groupId), 'removing the group also clears its assignment');
 
   // The student can leave the class.
   const [s16, left] = await j('POST', '/api/class/leave', { classId }, st);

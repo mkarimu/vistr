@@ -169,6 +169,8 @@ button:focus-visible, .level:focus-visible, summary:focus-visible { outline: 3px
 
 /* ── game ───────────────────────────────────────────── */
 .game { gap: 14px; position: relative; }
+.assignment-paused { background: var(--sunshine); color: #241046; font-weight: 700; text-align: center; border-radius: 12px; padding: 10px 14px; }
+.game.teacher-paused .drums, .game.teacher-paused .actions, .game.teacher-paused .helpers { opacity: .35; pointer-events: none; }
 .scoreboard { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
 .score { display: flex; flex-direction: column; }
 .score span { color: var(--mute); font-size: 0.9rem; }
@@ -492,6 +494,8 @@ dialog p { margin: 0; }
 .classes-card h2 { margin: 0 0 8px; }
 .my-class { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .my-class:last-child { border-bottom: none; }
+.bb-roster-pick { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.bb-roster-pick .btn { text-align: left; }
 
 /* ── Online / Offline ─────────────────────────────── */
 /* Status badge: always says which mode you're in */

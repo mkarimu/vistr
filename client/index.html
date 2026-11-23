@@ -200,6 +200,7 @@
               <input name="code" placeholder="Class code" maxlength="6" required autocapitalize="characters" autocomplete="off">
               <button class="btn" type="submit">Join</button>
             </form>
+            <div class="bb-roster-pick" data-roster-pick hidden></div>
           </details>
 
           <div class="link-card" data-link-card hidden>
@@ -294,6 +295,7 @@
 
   <template id="t-game">
     <section class="screen game">
+      <div class="assignment-paused" data-assignment-paused hidden role="status">⏸ Paused by your teacher - it'll resume by itself.</div>
       <header class="scoreboard">
         <div class="score me"><span>You</span><b data-myscore>0</b></div>
         <div class="clock" data-clock>3:00</div>

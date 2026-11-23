@@ -191,9 +191,9 @@
     },
   };
 
-  async function startSolo(level) {
+  async function startSolo(level, assignment) {
     if (S.mode === 'live') {
-      const r = await api('POST', '/api/match/single', { level, intensity: S.intensity, lang: glang() });
+      const r = await api('POST', '/api/match/single', { level, intensity: S.intensity, lang: glang(), ...(assignment ? { classId: assignment.classId, groupId: assignment.groupId } : {}) });
       S.match = r.match;
     } else {
       await Local.load(level, S.lang);
@@ -276,8 +276,7 @@
     }
     await becomeAvailable();
     connectEvents();
-    showHome();
-    toast(t("You're online as Player {p}.", { p: S.player.code }));
+    goMain(t("You're online as Player {p}.", { p: S.player.code }));
     return true;
   }
   // The app remembers this device's Player ID. Use it to go online without asking
@@ -353,7 +352,7 @@
     on('signed-out-elsewhere', () => sessionEnded('other-device'));
     on('request', showRequest);
     on('request-ended', onRequestEnded);
-    on('match', m => { S.match = m; if (m.status === 'pending') showReady(); else if (S.screen === 'game') { renderOpponent(); onBoard(m); } });
+    on('match', m => { S.match = m; if (m.status === 'pending') showReady(); else if (S.screen === 'game') { renderOpponent(); onBoard(m); setAssignmentPausedUI(!!m.assignmentPaused); } });
     on('board', onBoard);
     on('match-start', m => { S.match = m; startGame(m); });
     on('opponent', d => {
@@ -362,6 +361,16 @@
       if (opp) Object.assign(opp, { score: d.score, current: d.current, moves: d.moves });
       renderOpponent();
     });
+    // The teacher paused/resumed the Blackboard assignment this round belongs to - freeze (or
+    // unfreeze) the game screen right now, not just on the next move attempt.
+    const onAssignmentPause = on_ => d => {
+      if (S.match?.assignment?.classId === d.classId && S.match?.assignment?.groupId === d.groupId) {
+        S.match.assignmentPaused = on_;
+        if (S.screen === 'game') setAssignmentPausedUI(on_);
+      }
+    };
+    on('assignment-paused', onAssignmentPause(true));
+    on('assignment-resumed', onAssignmentPause(false));
     on('match-over', d => {
       if (d.reason === 'switched') { // solo game closed to start a two-player game
         const me = d.match.players.find(p => p.me);
@@ -729,12 +738,14 @@
     mount('welcome', 'welcome');
     $('[data-welcome]').textContent = t(isNew ? 'Welcome. Your Player ID is' : 'Welcome back. Your Player ID is');
     if (isNew) setTimeout(() => { const el = $('.big-id'); if (el) confetti(el); }, 150);
-    app.onclick = e => { if (e.target.closest('[data-action]')?.dataset.action === 'continue') showHome(); };
+    app.onclick = e => { if (e.target.closest('[data-action]')?.dataset.action === 'continue') goMain(); };
   }
 
-  // Freshly online: teachers land on Blackboard, everyone else on the normal home screen.
-  // (Mid-session "go home" taps - after a game, leaving a match, etc. - stay on the normal
-  // screen the person was already using; only this first landing chooses between the two.)
+  // Home always means "where this player belongs": teachers land on Blackboard, everyone
+  // else on the normal home screen. Used by every "go home" action (the top-bar Home button,
+  // leaving or finishing a game, pausing, going online, signing in). The one deliberate
+  // exception is Blackboard's own "Play Vistr" link, which sends a teacher to the normal
+  // screen on purpose so they can play too - that still calls showHome() directly.
   async function goMain(toastMsg) {
     if (S.mode === 'live' && S.token) {
       try { const r = await api('GET', '/api/classes/mine'); S.classroom = r; if (r.teacher) { await Blackboard.show(); if (toastMsg) toast(toastMsg); return; } } catch (_) {}
@@ -810,13 +821,34 @@
           S.lang = btn.dataset.lang; saved('vistr.lang', S.lang);
           document.documentElement.lang = S.lang; document.documentElement.dir = E.LANGS[S.lang]?.rtl ? 'rtl' : 'ltr';
         }
-        await startSolo(S.level);
+        await startSolo(S.level, { classId: btn.dataset.class, groupId: btn.dataset.group });
       });
+      if (a === 'my-results') guard(() => Classroom.showResults(btn.dataset.class, btn.dataset.group));
     };
-    const jf = $('[data-form=join-class]');
+    const jf = $('[data-form=join-class]'), rosterPick = $('[data-roster-pick]');
+    const doJoin = (code, slotId) => guard(async () => {
+      const r = await api('POST', '/api/class/join', { code, slotId });
+      jf.reset(); if (rosterPick) rosterPick.hidden = true;
+      toast(t('Joined {n}.', { n: r.name })); await Classroom.show();
+    });
     if (jf) jf.onsubmit = e => {
       e.preventDefault();
-      guard(async () => { const r = await api('POST', '/api/class/join', { code: jf.code.value }); jf.reset(); toast(t('Joined {n}.', { n: r.name })); await Classroom.show(); });
+      guard(async () => {
+        const code = jf.code.value.trim();
+        const ro = await api('GET', `/api/class/roster?code=${encodeURIComponent(code)}`).catch(() => ({ open: [] }));
+        if (rosterPick && ro.open && ro.open.length) {
+          rosterPick.hidden = false;
+          rosterPick.innerHTML = `<p class="hint">${t('Pick your name:')}</p>`
+            + ro.open.map(s => `<button class="btn" type="button" data-slot="${esc(s.id)}">${esc(s.name)}</button>`).join('')
+            + `<button class="btn quiet" type="button" data-notme>${t("That's not me - join without a name")}</button>`;
+          rosterPick.onclick = e2 => {
+            const b = e2.target.closest('button'); if (!b) return;
+            if (b.dataset.slot) doJoin(code, b.dataset.slot); else if ('notme' in b.dataset) doJoin(code);
+          };
+          return;
+        }
+        doJoin(code);
+      });
     };
     const lc = $('[data-link-card]');   // a Player ID not yet linked to a Memoryq account: invite to link it
     if (lc) lc.hidden = !(live && S.player && S.player.mq === '' && !isNative);
@@ -984,7 +1016,7 @@
         if (a === 'daily-back' || a === 'daily-quit') guard(async () => { if (this.run && !this.run.over) await api('POST', '/api/daily/quit').catch(() => {}); this.leave(); });
       };
     },
-    leave() { clearInterval(this.timer); this.run = null; showHome(); },
+    leave() { clearInterval(this.timer); this.run = null; goMain(); },
     left() { const r = this.run; return Math.max(0, r.seconds - (Date.now() - r.startedAt) / 1000); },
     tick() {
       const r = this.run; if (!r || S.screen !== 'daily') { clearInterval(this.timer); return; }
@@ -1173,7 +1205,7 @@
           if (S.match.local) { Local.start(S.match); startGame(S.match); return; }
           const r = await api('POST', '/api/match/ready'); if (r.match.status === 'pending') { S.match = r.match; showReady(); }
         });
-        if (a === 'leave-match') guard(async () => { if (!S.match?.local) await api('POST', '/api/match/quit'); S.match = null; showHome(); });
+        if (a === 'leave-match') guard(async () => { if (!S.match?.local) await api('POST', '/api/match/quit'); S.match = null; goMain(); });
       };
     }
     $('[data-level]', app).textContent = m.level;
@@ -1203,9 +1235,16 @@
   }
 
   // ───────────────────────── game ─────────────────────────
+  // Teacher paused the Blackboard assignment this round belongs to: freeze the screen in place
+  // (not just block the next move) until the teacher resumes it.
+  function setAssignmentPausedUI(on) {
+    const banner = $('[data-assignment-paused]'); if (banner) banner.hidden = !on;
+    $('.screen.game')?.classList.toggle('teacher-paused', !!on);
+  }
   function startGame(m) {
     mount('game', 'game');
     S.clockSkew = m.serverNow - Date.now();
+    setAssignmentPausedUI(!!m.assignmentPaused);
     const meP = m.players.find(p => p.me) || {};
     S.game = { current: m.startWord, draft: [...m.startWord], changed: null, focus: 0, locked: false, seq: 0, streak: meP.streak || 0,
       jackpots: { found: meP.jackpotsFound || 0, total: meP.jackpotsTotal || 0 }, chain: [{ word: m.startWord, valid: true }],
@@ -1356,7 +1395,11 @@
     const word = g.draft.join('');
     try {
       const r = S.match.local ? Local.submit(S.match, word) : await api('POST', '/api/match/submit', { word, seq: ++g.seq });
-      if (r.error) { if (r.notYourTurn) { g.myTurn = false; g.draft = [...g.current]; g.changed = null; renderTurn(); } throw new Error(r.error); }
+      if (r.error) {
+        if (r.paused) { setAssignmentPausedUI(true); g.draft = [...g.current]; g.changed = null; return; }
+        if (r.notYourTurn) { g.myTurn = false; g.draft = [...g.current]; g.changed = null; renderTurn(); }
+        throw new Error(r.error);
+      }
       g.current = r.current; g.draft = [...r.current]; g.changed = null;
       if (r.outcome === 'valid' || r.outcome === 'invalid') g.chain.push({ word: r.word, valid: r.outcome === 'valid' });
       if (r.fresh) g.chain.push({ word: r.fresh, valid: true, fresh: true });
@@ -1407,7 +1450,7 @@
     const g = S.game; if (blocked(g) || g.hintsLeft === 0) return;
     try {
       const r = S.match.local ? Local.hint(S.match) : await api('POST', '/api/match/hint');
-      if (r.error) throw new Error(r.error);
+      if (r.error) { if (r.paused) { setAssignmentPausedUI(true); return; } throw new Error(r.error); }
       if (typeof r.hintsLeft === 'number') g.hintsLeft = r.hintsLeft;
       g.hintSlot = r.slot; g.focus = r.slot;
       say(r.message, 'info');
@@ -1430,7 +1473,7 @@
     g.locked = true; renderDrums(); renderSkips();
     try {
       const r = S.match.local ? Local.skip(S.match) : await api('POST', '/api/match/skip');
-      if (r.error) throw new Error(r.error);
+      if (r.error) { if (r.paused) { setAssignmentPausedUI(true); return; } throw new Error(r.error); }
       g.skipsLeft = r.skipsLeft; g.streak = r.streak;
       renderParts([]); renderStreak();
       if (r.ended) {
@@ -1649,7 +1692,7 @@
       + (d.local ? '' : boardHtml(t('All-time, {n} letters, {i}', { n: m.level, i: ilabel(m.intensity) }), d.board.map(b => ({ name: who(b.playerCode, b.name), score: b.score, mine: b.playerCode === S.player?.code })), t('No games yet.')));
     app.onclick = e => {
       const a = e.target.closest('[data-action]')?.dataset.action;
-      if (a === 'home') showHome();
+      if (a === 'home') goMain();
       if (a === 'again') { if (m.mode === 'duo') showHome(); else guard(() => startSolo(m.level)); }
     };
   }
@@ -1706,7 +1749,7 @@
         } else await api('POST', '/api/match/pause');
       } catch (e) { return toast(e.message); }
       clearInterval(S.clockTimer); S.match = null; S.game = null;
-      showHome(); toast(t('Game paused. Resume it any time from the home screen.'));
+      goMain(t('Game paused. Resume it any time from the home screen.'));
     },
     async show() {
       const box = $('[data-paused]'); if (!box) return;
@@ -1919,7 +1962,11 @@
       const a = e.target.closest('[data-bar]')?.dataset.bar; if (!a) return;
       if (a === 'menu') return Menu.open();
       const busy = S.screen === 'game' || S.screen === 'ready';
-      if (a === 'home') { reader.close(); if (!busy && S.screen !== 'home' && S.screen !== 'signin') showHome(); return; }
+      // "Home" always re-resolves where this player belongs (plain home screen, or Blackboard for
+      // a teacher) rather than just checking if a screen named "home" is already showing - "home"
+      // only means home for a non-teacher; a teacher can be on the plain screen on purpose (the
+      // "Play Vistr" escape hatch) and tapping Home from there must still send them back to Blackboard.
+      if (a === 'home') { reader.close(); if (!busy && S.screen !== 'signin') goMain(); return; }
       if (a === 'blackboard') { if (busy) return toast(t('Finish or end this round first.')); reader.close(); Blackboard.show(); return; }
       if (a === 'toggle-net') {
         if (busy) return toast(t('Finish or end this round first.'));
@@ -2037,11 +2084,27 @@
           <b>${esc(c.name)}</b>
           <span class="hint">${c.group ? t('Group {l}', { l: c.group.letter }) : t('Not yet in a group')}</span>
           ${c.assignment
-            ? (c.assignment.live
-              ? `<button class="btn primary" type="button" data-action="play-assignment" data-level="${esc(c.assignment.level)}" data-intensity="${esc(c.assignment.intensity)}" data-lang="${esc(c.assignment.lang)}">${t('Play: {n} letters, {i}', { n: c.assignment.level, i: ilabel(c.assignment.intensity) })}</button>`
-              : `<span class="hint">${t('Assignment closed - ask your teacher to open it')}</span>`)
+            ? (!c.assignment.live
+              ? `<span class="hint">${t('Assignment closed - ask your teacher to open it')}</span>`
+              : c.assignment.paused
+                ? `<span class="hint">${t('Paused by your teacher - hang tight')}</span>`
+                : `<button class="btn primary" type="button" data-action="play-assignment" data-class="${esc(c.assignment.classId)}" data-group="${esc(c.assignment.groupId)}" data-level="${esc(c.assignment.level)}" data-intensity="${esc(c.assignment.intensity)}" data-lang="${esc(c.assignment.lang)}">${t('Play: {n} letters, {i}', { n: c.assignment.level, i: ilabel(c.assignment.intensity) })}</button>`)
             : ''}
+          ${c.assignment?.resultsReleased ? `
+          <button class="link" type="button" data-action="my-results" data-class="${esc(c.assignment.classId)}" data-group="${esc(c.assignment.groupId)}">${t('See results')}</button>
+          <div class="bb-table-wrap" data-my-results="${esc(c.assignment.groupId)}" hidden></div>` : ''}
         </div>`).join('');
+    },
+    async showResults(classId, groupId) {
+      const box = $(`[data-my-results="${groupId}"]`); if (!box) return;
+      if (!box.hidden) { box.hidden = true; return; }
+      try {
+        const r = await api('GET', `/api/class/results/mine?classId=${encodeURIComponent(classId)}&groupId=${encodeURIComponent(groupId)}`);
+        box.hidden = false;
+        box.innerHTML = r.rows.length
+          ? `<table class="bb-table"><tr><th>${t('Student')}</th><th>${t('Games')}</th><th>${t('Points')}</th><th>${t('Best')}</th></tr>${r.rows.map(row => `<tr><td>${esc(row.name || t('Player {p}', { p: row.code }))}</td><td>${row.games}</td><td>${row.points}</td><td>${row.best}</td></tr>`).join('')}</table>`
+          : `<p class="hint">${t('No results yet.')}</p>`;
+      } catch (e) { toast(e.message); }
     },
   };
   const Blackboard = {
@@ -2095,6 +2158,13 @@
         </div>`;
     },
     memberRow(c, m, exceptGroupId) {
+      if (m.slot) {   // a pre-built roster seat: no real student yet
+        return `
+          <div class="bb-member bb-member-slot">
+            <span>${esc(m.name)} <i class="hint">${t('not signed in yet - code {c}', { c: m.slotCode })}</i></span>
+            <button class="btn quiet" type="button" data-action="bb-remove-slot" data-class="${esc(c.id)}" data-slot="${esc(m.id)}">${t('Remove')}</button>
+          </div>`;
+      }
       return `
         <div class="bb-member">
           <span>${esc(m.name || t('Player {p}', { p: m.code }))}</span>
@@ -2116,15 +2186,27 @@
           <div class="bb-members">
             ${members.map(m => this.memberRow(c, m, g.id)).join('') || `<p class="hint">${t('No students in this group yet.')}</p>`}
           </div>
+          <div class="bb-row">
+            <form class="inline" data-addmember="${esc(c.id)}" data-group="${esc(g.id)}">
+              <input name="code" inputmode="numeric" maxlength="8" placeholder="${esc(t('Player ID'))}">
+              <button class="btn" type="submit">${t('Add player')}</button>
+            </form>
+            <form class="inline" data-addroster="${esc(c.id)}" data-group="${esc(g.id)}">
+              <input name="name" maxlength="60" placeholder="${esc(t('Name'))}">
+              <button class="btn" type="submit">${t('Add seat')}</button>
+            </form>
+          </div>
           <form class="bb-assignment" data-assign="${esc(c.id)}" data-group="${esc(g.id)}">
             <select name="level">${[4, 5, 6, 7].map(n => `<option value="${n}" ${a?.level === n ? 'selected' : ''}>${t('{n} letters', { n })}</option>`).join('')}</select>
             <select name="intensity">${['learner', 'intermediate', 'advanced'].map(v => `<option value="${v}" ${a?.intensity === v ? 'selected' : ''}>${esc(ilabel(v))}</option>`).join('')}</select>
             <select name="lang">${Object.keys(E.LANGS).map(l => `<option value="${l}" ${a?.lang === l ? 'selected' : ''}>${esc(E.LANGS[l].name)}</option>`).join('')}</select>
             <button class="btn" type="submit">${a ? t('Save') : t('Create assignment')}</button>
             ${a ? `<button class="btn ${a.live ? 'primary' : ''}" type="button" data-action="bb-live" data-class="${esc(c.id)}" data-group="${esc(g.id)}" data-live="${a.live ? '0' : '1'}">${a.live ? t('Live - tap to close') : t('Closed - tap to go live')}</button>` : ''}
+            ${a?.live ? `<button class="btn ${a.paused ? 'primary' : ''}" type="button" data-action="bb-pause" data-class="${esc(c.id)}" data-group="${esc(g.id)}" data-paused="${a.paused ? '0' : '1'}">${a.paused ? t('Paused - tap to resume') : t('Pause')}</button>` : ''}
           </form>
           ${a ? `<button class="link" type="button" data-action="bb-results" data-class="${esc(c.id)}" data-group="${esc(g.id)}">${t('View results')}</button>
-          <button class="link" type="button" data-action="bb-reset" data-class="${esc(c.id)}" data-group="${esc(g.id)}">${t('Reset group results')}</button>` : ''}
+          <button class="link" type="button" data-action="bb-reset" data-class="${esc(c.id)}" data-group="${esc(g.id)}">${t('Reset group results')}</button>
+          <button class="link" type="button" data-action="bb-release" data-class="${esc(c.id)}" data-group="${esc(g.id)}" data-released="${a.resultsReleased ? '0' : '1'}">${a.resultsReleased ? t('Showing results to students - tap to hide') : t('Release results to students')}</button>` : ''}
           <div class="bb-results" data-results="${esc(g.id)}" hidden></div>
         </div>`;
     },
@@ -2154,6 +2236,20 @@
         });
         if (a === 'bb-remove-group') return guard(async () => { const r = await api('POST', '/api/class/group/remove', { classId: btn.dataset.class, groupId: btn.dataset.group }); this.setClass(r.class); this.renderList(); });
         if (a === 'bb-live') return guard(async () => { const r = await api('POST', '/api/class/assignment/live', { classId: btn.dataset.class, groupId: btn.dataset.group, live: btn.dataset.live === '1' }); this.setClass(r.class); this.renderList(); });
+        if (a === 'bb-pause') return guard(async () => {
+          const paused = btn.dataset.paused === '1';
+          const r = await api('POST', '/api/class/assignment/pause', { classId: btn.dataset.class, groupId: btn.dataset.group, paused });
+          this.setClass(r.class); this.renderList(); toast(paused ? t('Paused. Anyone already playing is stopped right where they are.') : t('Resumed.'));
+        });
+        if (a === 'bb-release') return guard(async () => {
+          const released = btn.dataset.released === '1';
+          const r = await api('POST', '/api/class/assignment/release', { classId: btn.dataset.class, groupId: btn.dataset.group, released });
+          this.setClass(r.class); this.renderList(); toast(released ? t('Students can now see this group’s results.') : t('Results hidden from students again.'));
+        });
+        if (a === 'bb-remove-slot') return guard(async () => {
+          const r = await api('POST', '/api/class/roster/remove', { classId: btn.dataset.class, slotId: btn.dataset.slot });
+          this.setClass(r.class); this.renderList();
+        });
         if (a === 'bb-results') return guard(() => this.showResults(btn.dataset.class, btn.dataset.group));
         if (a === 'bb-reset') return guard(async () => {
           if (!confirm(t("Reset this group's results? Students keep their own stats; only the group view resets."))) return;
@@ -2178,6 +2274,18 @@
           guard(async () => {
             const r = await api('POST', '/api/class/assignment', { classId: f.dataset.assign, groupId: f.dataset.group, level: Number(f.level.value), intensity: f.intensity.value, lang: f.lang.value });
             this.setClass(r.class); this.renderList(); toast(t('Assignment saved.'));
+          });
+        } else if (f.dataset.addmember) {
+          e.preventDefault();
+          guard(async () => {
+            const r = await api('POST', '/api/class/member/add', { classId: f.dataset.addmember, groupId: f.dataset.group, code: f.code.value.trim() });
+            this.setClass(r.class); f.reset(); this.renderList(); toast(t('Added.'));
+          });
+        } else if (f.dataset.addroster) {
+          e.preventDefault();
+          guard(async () => {
+            const r = await api('POST', '/api/class/roster/add', { classId: f.dataset.addroster, groupId: f.dataset.group, name: f.name.value });
+            this.setClass(r.class); f.reset(); this.renderList(); toast(t('Seat added - code {c}.', { c: r.slot.slotCode }));
           });
         }
       });
