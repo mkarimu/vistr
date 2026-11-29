@@ -955,7 +955,7 @@ dialog.reader[open] { display: flex; }
 .paused-row{display:flex;gap:12px;align-items:center}
 
 /* ── Mkarimu Radio: three-dots menu + thin sticky player ── */
-.music-btn { background: none; border: none; padding: 0; min-width: 44px; min-height: 44px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; align-items: center; justify-content: center; margin-right: 2px; }
+.music-btn { background: none; border: none; padding: 8px 6px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; align-items: center; margin-right: 2px; }
 .music-btn i { width: 4px; height: 4px; border-radius: 50%; background: var(--mute); display: block; }
 .music-btn.on i { background: #8be04e; }
 .radio-pop { position: fixed; left: 8px; top: calc(var(--appbar-h) - 6px); z-index: 70; min-width: 250px; padding: 12px 14px; border-radius: 14px; background: #1d1740; color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.15); }
@@ -973,8 +973,7 @@ dialog.reader[open] { display: flex; }
 .radiobar .grow { flex: 1; }
 .radiobar .rb-dot { width: 8px; height: 8px; border-radius: 50%; background: #8be04e; animation: rbpulse 1.6s infinite; flex: none; }
 @keyframes rbpulse { 50% { opacity: .35; } }
-.radiobar button { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 99px; padding: 0 10px; height: 22px; line-height: 22px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; flex: none; position: relative; }
-.radiobar button::after { content: ''; position: absolute; inset: -9px; }
+.radiobar button { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 99px; padding: 0 10px; height: 22px; line-height: 22px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; flex: none; }
 .radiobar .rb-pp { white-space: nowrap; }
 .radiobar .rb-x { background: none; font-size: 20px; padding: 0 4px; }
 .radiobar .rb-vol { width: 80px; accent-color: #8be04e; }
@@ -1019,10 +1018,3 @@ body.chat-open { padding-bottom: calc(var(--ad-h) * 3 + env(safe-area-inset-bott
 .chat-panel.docked .chat-form input { padding: 5px 10px; }
 .chat-panel.docked .chat-send { padding: 5px 14px; }
 .chat-panel.docked .chat-msgs { padding: 4px 8px; }
-/* Quick Settings inside the radio's three-dot popup (sign out / delete ID / language / exit) */
-.radio-settings { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.15); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.radio-pop .link { color: #fff; opacity: .85; }
-.radio-pop .delete-box { margin-top: 2px; padding: 10px; width: 100%; box-sizing: border-box; }
-.radio-pop .delete-box input { font-size: 1.2rem; }
-.radio-lang { display: flex; align-items: center; gap: 8px; width: 100%; }
-.radio-lang select { flex: 1; min-width: 0; background: #2a2459; color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 6px 8px; font: inherit; }

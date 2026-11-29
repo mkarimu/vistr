@@ -1,4 +1,4 @@
-// Mkarimu Radio: a three-dots menu with a Music switch and quick Settings, and a thin sticky player under the header.
+// Mkarimu Radio: a three-dots menu with a Music switch, and a thin sticky player under the header.
 // Off until the player switches it on; when on it starts muted (browsers only allow muted autoplay).
 (function () {
   'use strict';
@@ -30,22 +30,7 @@
 
   var pop = document.createElement('div');
   pop.className = 'radio-pop'; pop.hidden = true;
-  pop.innerHTML =
-    '<label class="radio-switch"><span><b>Music</b><small>' + NAME + '</small></span><input type="checkbox" data-rs><i aria-hidden="true"></i></label>' +
-    '<p class="radio-note">Tap the speaker to hear it.</p>' +
-    '<div class="radio-settings">' +
-      '<button type="button" class="link" data-action="signout">Sign out</button>' +
-      '<button type="button" class="link danger" data-action="delete-id">Delete Player ID</button>' +
-      '<form class="delete-box" data-form="delete" hidden>' +
-        '<label>Player ID to confirm<input name="code" inputmode="numeric" maxlength="4" required autocomplete="off" class="id-input"></label>' +
-        '<div class="delete-actions">' +
-          '<button class="btn" type="button" data-action="keep-id">Cancel</button>' +
-          '<button class="btn danger" type="submit">Remove</button>' +
-        '</div>' +
-      '</form>' +
-      '<label class="radio-lang"><span aria-hidden="true">🌐</span><select data-rlang aria-label="Language"></select></label>' +
-      '<button type="button" class="link" data-action="exit-app" hidden>Exit Vistr</button>' +
-    '</div>';
+  pop.innerHTML = '<label class="radio-switch"><span><b>Music</b><small>' + NAME + '</small></span><input type="checkbox" data-rs><i aria-hidden="true"></i></label><p class="radio-note">Starts muted. Tap the speaker in the player to hear it.</p>';
   document.body.appendChild(pop);
 
   var strip = document.createElement('div');
@@ -87,7 +72,7 @@
     mb.textContent = muted ? '🔇 Unmute' : '🔊';
     mb.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
     vr.value = Math.round(vol * 100); vr.hidden = muted;
-    pb.textContent = paused ? '▶ Resume' : '⏸ Pause';
+    pb.textContent = paused ? '\u25B6 Resume' : '\u23F8 Pause';
     pb.setAttribute('aria-label', paused ? 'Resume the radio' : 'Pause the radio');
   }
   function start() {
