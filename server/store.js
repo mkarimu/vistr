@@ -12,7 +12,7 @@ const FILE = process.env.VISTR_DB || path.join(__dirname, 'data', 'db.json');
 // which would otherwise make every save pause the whole server for longer as the log grows.
 const PLAYS_FILE = process.env.VISTR_PLAYS_DB || path.join(path.dirname(FILE), 'plays.json');
 
-let db = { players: {}, sessions: {}, results: [], adStats: {}, messages: [], reviews: {}, stats: {}, activity: [], guests: {}, plays: [], classes: {} };
+let db = { players: {}, sessions: {}, results: [], adStats: {}, messages: [], reviews: {}, stats: {}, activity: [], guests: {}, plays: [] };
 try {
   db = { ...db, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) };
 } catch (_) { /* first run */ }
@@ -20,7 +20,7 @@ try {
   db.plays = JSON.parse(fs.readFileSync(PLAYS_FILE, 'utf8'));
 } catch (_) { /* first run, or an older save that still has plays in db.json: keep what load above found */ }
 
-const PARTS = ['players', 'sessions', 'results', 'adStats', 'messages', 'reviews', 'stats', 'activity', 'guests', 'plays', 'classes'];
+const PARTS = ['players', 'sessions', 'results', 'adStats', 'messages', 'reviews', 'stats', 'activity', 'guests', 'plays'];
 let timer = null, playsTimer = null, playsWriting = false, playsAgain = false;
 function save(part) {
   if (REMOTE) { if (part) dirty.add(part); else PARTS.forEach(x => dirty.add(x)); scheduleRemote(); }
@@ -229,214 +229,6 @@ function levelBoard(level, intensity = 'intermediate', lang = 'en', limit = 20) 
   }
   return [...best.values()].sort(byScore).slice(0, limit)
     .map(r => ({ playerCode: getPlayer(r.playerId)?.code || '?', name: getPlayer(r.playerId)?.name || '', score: r.score, finishedAt: r.finishedAt }));
-}
-
-// ── Blackboard: a teacher's classes, groups and assignments ──
-// A class belongs to the player who created it (its "teacher"); nothing else makes
-// someone a teacher. Groups are lettered (A, B, C...) and meant to hold 3-7 students,
-// but that's enforced by the UI, not here, so a teacher can rearrange freely mid-move.
-const JOIN_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // no 0/O/1/I: easy to read aloud
-function uid(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-// Class codes and per-student roster codes share one namespace (both are typed into the same
-// "Join a class" box), so every new one is checked against both kinds everywhere, not just its own.
-function allJoinCodes() {
-  const out = new Set();
-  for (const c of Object.values(db.classes)) {
-    out.add(c.code);
-    for (const m of Object.values(c.members)) if (m.slot && m.slotCode) out.add(m.slotCode);
-  }
-  return out;
-}
-function joinCode() {
-  const used = allJoinCodes();
-  let code;
-  do { code = Array.from({ length: 6 }, () => JOIN_CODE_CHARS[Math.floor(Math.random() * JOIN_CODE_CHARS.length)]).join(''); }
-  while (used.has(code));
-  return code;
-}
-function classView(c) {
-  return {
-    id: c.id, name: c.name, code: c.code, createdAt: c.createdAt,
-    groups: Object.values(c.groups).sort((a, b) => a.letter.localeCompare(b.letter)),
-    assignments: Object.values(c.assignments),
-    members: Object.entries(c.members).map(([id, m]) => m.slot
-      ? { id, code: null, name: m.name, groupId: m.groupId, slot: true, slotCode: m.slotCode }
-      : { id, code: getPlayer(id)?.code || '?', name: getPlayer(id)?.name || m.name || '', groupId: m.groupId }),
-  };
-}
-function newClass(teacherId, name) {
-  const c = { id: uid('c'), teacherId, name: String(name || '').trim().slice(0, 80) || 'Class', code: joinCode(),
-    createdAt: Date.now(), groups: {}, assignments: {}, members: {} };
-  db.classes[c.id] = c; save('classes');
-  return c;
-}
-function getClass(id) { return db.classes[id] || null; }
-function classesTaughtBy(teacherId) { return Object.values(db.classes).filter(c => c.teacherId === teacherId); }
-function classesJoinedBy(playerId) { return Object.values(db.classes).filter(c => c.members[playerId]); }
-function findClassByCode(code) { return Object.values(db.classes).find(c => c.code === String(code || '').trim().toUpperCase()) || null; }
-function renameClass(id, name) {
-  const c = db.classes[id]; if (!c) return null;
-  c.name = String(name || '').trim().slice(0, 80) || c.name; save('classes'); return c;
-}
-function deleteClass(id) { const had = !!db.classes[id]; delete db.classes[id]; if (had) save('classes'); return had; }
-
-// slotId: claim a specific pre-built roster slot (the student picked their name at join time).
-// Claiming moves the slot's groupId and name onto the real player and removes the placeholder.
-function joinClass(classId, playerId, slotId) {
-  const c = db.classes[classId]; if (!c) return null;
-  if (c.members[playerId]) return c;   // already a member: nothing to do
-  const slot = slotId && c.members[slotId] && c.members[slotId].slot ? c.members[slotId] : null;
-  if (slot) {
-    c.members[playerId] = { groupId: slot.groupId, joinedAt: Date.now(), baseline: careerSnapshot(playerId), name: slot.name };
-    if (slot.groupId && c.groups[slot.groupId]) c.groups[slot.groupId].memberIds = c.groups[slot.groupId].memberIds.map(id => id === slotId ? playerId : id);
-    delete c.members[slotId];
-  } else {
-    c.members[playerId] = { groupId: null, joinedAt: Date.now(), baseline: careerSnapshot(playerId) };
-  }
-  save('classes');
-  return c;
-}
-// A roster slot by its own one-student code (handed out on paper): claiming it needs no name pick.
-function findSlotByCode(code) {
-  const C = String(code || '').trim().toUpperCase();
-  for (const c of Object.values(db.classes)) for (const [id, m] of Object.entries(c.members)) if (m.slot && m.slotCode === C) return { classId: c.id, slotId: id };
-  return null;
-}
-// Unclaimed roster slots for a class, by its join code - so a student can pick their name
-// before actually joining. Returns null if the class itself isn't found by that code.
-function openRosterByCode(code) {
-  const c = findClassByCode(code); if (!c) return null;
-  return Object.entries(c.members).filter(([, m]) => m.slot).map(([id, m]) => ({ id, name: m.name }));
-}
-// Teacher builds a roster ahead of time: a named slot with its own join code, placed in a
-// group right away if given one. A real student later claims it by name or by that code.
-function addRosterSlot(classId, groupId, name) {
-  const c = db.classes[classId]; if (!c) return null;
-  if (groupId && !c.groups[groupId]) return null;
-  const n = String(name || '').trim().slice(0, 60); if (!n) return null;
-  const id = uid('r'), slotCode = joinCode();
-  c.members[id] = { groupId: groupId || null, joinedAt: Date.now(), name: n, slot: true, slotCode };
-  if (groupId) c.groups[groupId].memberIds.push(id);
-  save('classes');
-  return { id, name: n, slotCode, groupId: groupId || null };
-}
-function removeRosterSlot(classId, slotId) {
-  const c = db.classes[classId]; if (!c || !c.members[slotId] || !c.members[slotId].slot) return false;
-  delete c.members[slotId];
-  Object.values(c.groups).forEach(g => { g.memberIds = g.memberIds.filter(id => id !== slotId); });
-  save('classes'); return true;
-}
-// Teacher adds a student they already know the Player ID of, straight into the class (and,
-// optionally, straight into a group) - no class code needed.
-function addMemberDirect(classId, playerId, groupId) {
-  const c = db.classes[classId]; if (!c) return null;
-  if (groupId && !c.groups[groupId]) return null;
-  if (!c.members[playerId]) c.members[playerId] = { groupId: null, joinedAt: Date.now(), baseline: careerSnapshot(playerId) };
-  if (groupId) {
-    Object.values(c.groups).forEach(g => { g.memberIds = g.memberIds.filter(id => id !== playerId); });
-    c.groups[groupId].memberIds.push(playerId);
-    c.members[playerId].groupId = groupId;
-  }
-  save('classes');
-  return c;
-}
-function leaveClass(classId, playerId) {
-  const c = db.classes[classId]; if (!c || !c.members[playerId]) return false;
-  delete c.members[playerId];
-  Object.values(c.groups).forEach(g => { g.memberIds = g.memberIds.filter(id => id !== playerId); });
-  save('classes'); return true;
-}
-
-function addGroup(classId, letter) {
-  const c = db.classes[classId]; if (!c) return null;
-  const used = new Set(Object.values(c.groups).map(g => g.letter));
-  let L = String(letter || '').trim().toUpperCase().slice(0, 1);
-  if (!/[A-Z]/.test(L) || used.has(L)) { L = ''; for (let i = 0; i < 26; i++) { const x = String.fromCharCode(65 + i); if (!used.has(x)) { L = x; break; } } }
-  const g = { id: uid('g'), letter: L, memberIds: [] };
-  c.groups[g.id] = g; save('classes'); return g;
-}
-function removeGroup(classId, groupId) {
-  const c = db.classes[classId]; if (!c || !c.groups[groupId]) return false;
-  delete c.groups[groupId];
-  Object.values(c.members).forEach(m => { if (m.groupId === groupId) m.groupId = null; });
-  Object.keys(c.assignments).forEach(aid => { if (c.assignments[aid].groupId === groupId) delete c.assignments[aid]; });
-  save('classes'); return true;
-}
-// Moves a student to groupId (or out of any group, with groupId falsy).
-function moveStudent(classId, playerId, groupId) {
-  const c = db.classes[classId]; if (!c || !c.members[playerId]) return null;
-  if (groupId && !c.groups[groupId]) return null;
-  Object.values(c.groups).forEach(g => { g.memberIds = g.memberIds.filter(id => id !== playerId); });
-  if (groupId) c.groups[groupId].memberIds.push(playerId);
-  c.members[playerId].groupId = groupId || null;
-  save('classes'); return c;
-}
-
-function findAssignment(c, groupId) { return Object.values(c.assignments).find(a => a.groupId === groupId) || null; }
-function setAssignment(classId, groupId, { level, intensity, lang }) {
-  const c = db.classes[classId]; if (!c || !c.groups[groupId]) return null;
-  let a = findAssignment(c, groupId);
-  if (!a) { a = { id: uid('a'), groupId, live: false, createdAt: Date.now() }; c.assignments[a.id] = a; }
-  if (level != null) a.level = level;
-  if (intensity != null) a.intensity = intensity;
-  if (lang != null) a.lang = lang;
-  save('classes'); return a;
-}
-function setAssignmentLive(classId, groupId, live) {
-  const c = db.classes[classId]; if (!c) return null;
-  const a = findAssignment(c, groupId); if (!a) return null;
-  a.live = !!live; if (!a.live) a.paused = false; save('classes'); return a;
-}
-// Freezes a live assignment mid-session: students already playing it are stopped where they
-// are (server rejects further moves and pushes it live to anyone connected); students who
-// haven't started yet simply can't start while paused. Resuming clears it the same way.
-function setAssignmentPaused(classId, groupId, paused) {
-  const c = db.classes[classId]; if (!c) return null;
-  const a = findAssignment(c, groupId); if (!a || !a.live) return null;
-  a.paused = !!paused; save('classes'); return a;
-}
-function assignmentFor(classId, groupId) {
-  const c = db.classes[classId]; if (!c) return null;
-  return findAssignment(c, groupId);
-}
-// Held back from students until the teacher taps "Release": the group comparison, not a
-// student's own running score (which they always see while playing).
-function setAssignmentReleased(classId, groupId, released) {
-  const c = db.classes[classId]; if (!c) return null;
-  const a = findAssignment(c, groupId); if (!a) return null;
-  a.resultsReleased = !!released; save('classes'); return a;
-}
-function memberGroupId(classId, playerId) {
-  const c = db.classes[classId]; return (c && c.members[playerId] && c.members[playerId].groupId) || null;
-}
-// A snapshot of what already counts toward a student's lifetime stats, so a class/group
-// only shows what happened for it: games and points are shown as the difference since.
-function careerSnapshot(playerId) {
-  const c = careerOf(playerId); return c ? { games: c.games, points: c.points } : { games: 0, points: 0 };
-}
-function resetGroup(classId, groupId) {
-  const c = db.classes[classId]; if (!c || !c.groups[groupId]) return false;
-  c.groups[groupId].memberIds.forEach(pid => { if (c.members[pid]) c.members[pid].baseline = careerSnapshot(pid); });
-  save('classes'); return true;
-}
-function groupResults(classId, groupId) {
-  const c = db.classes[classId]; if (!c || !c.groups[groupId]) return null;
-  const g = c.groups[groupId];
-  const rows = g.memberIds.map(pid => {
-    const p = getPlayer(pid); if (!p) return null;
-    const now = careerOf(pid) || { games: 0, points: 0, best: 0, rating: RATING_START };
-    const base = (c.members[pid] && c.members[pid].baseline) || { games: 0, points: 0 };
-    return { id: pid, code: p.code, name: p.name || '', games: Math.max(0, now.games - base.games), points: Math.max(0, now.points - base.points), best: now.best, rating: now.rating };
-  }).filter(Boolean).sort((a, b) => b.points - a.points);
-  return { groupId, letter: g.letter, assignment: findAssignment(c, groupId), rows };
-}
-// Same results, but only if this student is actually in that group and the teacher released them.
-function groupResultsIfReleased(classId, groupId, playerId) {
-  const c = db.classes[classId]; if (!c || !c.groups[groupId]) return null;
-  if (!c.members[playerId] || c.members[playerId].groupId !== groupId) return null;
-  const a = findAssignment(c, groupId);
-  if (!a || !a.resultsReleased) return null;
-  return groupResults(classId, groupId);
 }
 
 // "Show me as available" switch; on unless the player turned it off.
@@ -817,8 +609,4 @@ module.exports = {
   findPlayerByEmail, findPlayerByCode, findPlayerByName, getPlayer, createPlayer,
   createSession, revokeOtherSessions, requestDeletion, cancelDeletion, newGuest, guestPing, playerLitePing, claimGuest, pruneGuests, guestList, playerForToken, deleteSession, addResult, topTen, levelBoard,
   findPlayerByMq, linkMq, createAdminSession, adminSessionOk, setCode, setPaused,
-  newClass, getClass, classesTaughtBy, classesJoinedBy, findClassByCode, renameClass, deleteClass, classView,
-  joinClass, leaveClass, addGroup, removeGroup, moveStudent, setAssignment, setAssignmentLive, resetGroup, groupResults,
-  setAssignmentPaused, setAssignmentReleased, assignmentFor, memberGroupId, groupResultsIfReleased,
-  findSlotByCode, openRosterByCode, addRosterSlot, removeRosterSlot, addMemberDirect,
 };

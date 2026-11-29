@@ -10,7 +10,6 @@ const draft = require('./draft');
 const chatMod = require('./chat');
 const weeklyMod = require('./weekly');
 const dailyMod = require('./daily');
-const classroomMod = require('./classroom');
 let dict;
 try {
   dict = require('./dictionary');
@@ -266,11 +265,11 @@ const intensityFrom = v => (scoring.INTENSITIES.includes(v) ? v : 'intermediate'
 const langFrom = v => (dict.LANGS.includes(v) ? v : 'en');
 const playerLang = new Map();   // playerId -> language they're playing in
 
-function createMatch(level, playerIds, intensity = 'intermediate', lang = 'en', assignment = null) {
+function createMatch(level, playerIds, intensity = 'intermediate', lang = 'en') {
   const id = crypto.randomUUID();
   const m = {
     id, level, intensity: intensityFrom(intensity), lang: langFrom(lang), mode: playerIds.length > 1 ? 'duo' : 'single', status: 'pending',
-    startWord: null, startedAt: null, endsAt: null, timer: null, assignment,
+    startWord: null, startedAt: null, endsAt: null, timer: null,
     players: Object.fromEntries(playerIds.map(pid => [pid, {
       ready: false, score: 0, current: null, used: [], chain: [], lastSeq: 0, pending: false, results: {},
       streak: 0, skips: 0, hintsUsed: 0, intensity: intensityFrom(intensity), lang: langFrom(lang), jackpots: [], found: [],
@@ -295,7 +294,6 @@ function matchView(m, forId) {
     intensity: m.intensity,
     lang: m.lang,
     rules: engine.publicRules(ROUND_SECONDS, m.intensity, m.lang),
-    ...(m.assignment ? { assignment: m.assignment, assignmentPaused: store.assignmentFor(m.assignment.classId, m.assignment.groupId)?.paused || false } : {}),
   };
 }
 // ── Two-player games take turns on one shared word ──
@@ -515,12 +513,10 @@ const daily = dailyMod.create({ store, push, adminOk, send });   // Daily Challe
 store.ready.then(() => { weekly.closeDue(); daily.closeDue(); store.pruneGuests(); }); setInterval(() => store.pruneGuests(), 24 * 3600_000).unref(); setInterval(() => daily.closeDue(), 10 * 60_000).unref();
 store.ready.then(() => weekly.closeDue()); setInterval(() => weekly.closeDue(), 10 * 60_000).unref();   // pay a finished week once
 const chat = chatMod.create({ push, store, send });   // player-to-player chat, opened when an invite is accepted
-const classroom = classroomMod.create({ store, send, dict, intensityFrom, langFrom, matches, activeMatch, push });   // Blackboard: teacher classes, groups, assignments
 const routes = {
   ...chat.routes,
   ...weekly.routes,
   ...daily.routes,
-  ...classroom.routes,
   // Games played, for the home screen: { total, today }. Admin key adds the breakdown.
   'GET /api/stats': async (req, res, { url }) => {
     const st = store.gameStats();
@@ -902,20 +898,9 @@ const routes = {
   'POST /api/match/single': async (req, res, { me, body }) => {
     const level = Number(body.level);
     if (!dict.LEVELS.includes(level)) return send(res, 400, { error: 'Pick a word length from 4 to 7.' });
-    // Playing a Blackboard assignment: check the player really belongs to that group, and that
-    // it isn't paused, before letting the round start at all (defense in depth - the client
-    // already hides the Play button once paused or once the student isn't in that group).
-    let assignment = null;
-    if (body.classId && body.groupId) {
-      if (store.memberGroupId(body.classId, me.id) !== body.groupId) return send(res, 403, { error: 'You are not in that group.' });
-      const a = store.assignmentFor(body.classId, body.groupId);
-      if (!a || !a.live) return send(res, 409, { error: 'This assignment is closed.' });
-      if (a.paused) return send(res, 409, { error: 'Paused by your teacher.', paused: true });
-      assignment = { classId: body.classId, groupId: body.groupId };
-    }
     const old = matches.get(activeMatch.get(me.id));
     if (old) finishMatch(old, 'abandoned');
-    const m = createMatch(level, [me.id], body.intensity, body.lang, assignment);
+    const m = createMatch(level, [me.id], body.intensity, body.lang);
     send(res, 200, { match: matchView(m, me.id) });
   },
   // ── Pause / resume (solo games). The paused game is kept on the server with no expiry. ──
@@ -926,7 +911,7 @@ const routes = {
     const p = m.players[me.id];
     clearTimeout(m.timer); clearTimeout(m.turnTimer);
     const st = store.getStats(); st.paused = st.paused || {};
-    st.paused[me.id] = { at: Date.now(), level: m.level, intensity: m.intensity, lang: m.lang, startWord: m.startWord, assignment: m.assignment || null,
+    st.paused[me.id] = { at: Date.now(), level: m.level, intensity: m.intensity, lang: m.lang, startWord: m.startWord,
       remaining: Math.max(5000, m.endsAt - Date.now()),
       p: { score: p.score, current: p.current, used: p.used, chain: p.chain, lastSeq: p.lastSeq, streak: p.streak, skips: p.skips, hintsUsed: p.hintsUsed, jackpots: p.jackpots, found: p.found, intensity: p.intensity, lang: p.lang } };
     store.saveStats();
@@ -945,10 +930,9 @@ const routes = {
   'POST /api/match/resume': async (req, res, { me }) => {
     const st = store.getStats(), z = (st.paused || {})[me.id];
     if (!z) return send(res, 404, { error: 'There is no paused game to resume.' });
-    if (z.assignment && store.assignmentFor(z.assignment.classId, z.assignment.groupId)?.paused) return send(res, 409, { error: 'Paused by your teacher.', paused: true });
     const old = matches.get(activeMatch.get(me.id));
     if (old) finishMatch(old, 'abandoned');
-    const m = createMatch(z.level, [me.id], z.intensity, z.lang, z.assignment || null);
+    const m = createMatch(z.level, [me.id], z.intensity, z.lang);
     Object.assign(m.players[me.id], z.p, { ready: true, pending: false });
     m.status = 'playing'; m.startWord = z.startWord; m.startedAt = Date.now(); m.endsAt = Date.now() + z.remaining;
     m.timer = setTimeout(() => finishMatch(m, 'time'), z.remaining);
@@ -967,25 +951,19 @@ const routes = {
   'POST /api/match/submit': async (req, res, { me, body }) => {
     const m = matches.get(activeMatch.get(me.id));
     if (!m) return send(res, 409, { error: 'You are not in a game.' });
-    const paused = m.assignment && store.assignmentFor(m.assignment.classId, m.assignment.groupId)?.paused;
-    if (paused) return send(res, 409, { error: 'Paused by your teacher.', paused: true, outcome: 'paused' });
     const r = submit(m, me.id, body.word, Number(body.seq) || 0);
     send(res, r.error ? 409 : 200, r);
   },
   'POST /api/match/hint': async (req, res, { me }) => {
     const m = matches.get(activeMatch.get(me.id));
-    if (!m) return send(res, 409, { error: 'You are not in a game.' });
-    if (m.assignment && store.assignmentFor(m.assignment.classId, m.assignment.groupId)?.paused) return send(res, 409, { error: 'Paused by your teacher.', paused: true, outcome: 'paused' });
-    if (m.status !== 'playing') return send(res, 409, { error: 'The round is not running.' });
+    if (!m || m.status !== 'playing') return send(res, 409, { error: 'The round is not running.' });
     const wait = needTurn(m, me.id); if (wait) return send(res, 409, wait);
     const r = scoring.hint(m.players[me.id], m.level);
     send(res, r.error ? 409 : 200, r);
   },
   'POST /api/match/skip': async (req, res, { me }) => {
     const m = matches.get(activeMatch.get(me.id));
-    if (!m) return send(res, 409, { error: 'You are not in a game.' });
-    if (m.assignment && store.assignmentFor(m.assignment.classId, m.assignment.groupId)?.paused) return send(res, 409, { error: 'Paused by your teacher.', paused: true, outcome: 'paused' });
-    if (m.status !== 'playing') return send(res, 409, { error: 'The round is not running.' });
+    if (!m || m.status !== 'playing') return send(res, 409, { error: 'The round is not running.' });
     const p = m.players[me.id];
     if (p.pending) return send(res, 409, { error: 'Wait for the last word to be judged.' });
     const wait = needTurn(m, me.id); if (wait) return send(res, 409, wait);

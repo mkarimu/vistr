@@ -22,7 +22,6 @@
       <button type="button" class="brand" data-bar="home" aria-label="Vistr home"><span class="wordmark small"><span>V</span><span>i</span><span>s</span><span>t</span><span>r</span></span></button>
       <button type="button" class="net-pill" data-net="offline" data-bar="toggle-net" title="Tap to go online or offline"><i></i><span data-net-text>Offline</span><span class="swap" aria-hidden="true">⇄</span></button>
       <span class="grow"></span>
-      <button type="button" class="bb-pill" data-bar="blackboard" hidden>Blackboard</button>
       <span class="you" data-live-only hidden>ID <strong data-code></strong></span>
       <button type="button" class="menu-btn" data-bar="menu" aria-label="Menu" aria-haspopup="dialog"><i></i><i></i><i></i></button>
     </div>
@@ -190,19 +189,6 @@
             </details>
           </section>
 
-          <section class="classes-card" data-classes-card hidden aria-label="My classes">
-            <h2>My classes</h2>
-            <div data-my-classes></div>
-          </section>
-          <details class="advanced">
-            <summary>Join a class</summary>
-            <form class="inline" data-form="join-class">
-              <input name="code" placeholder="Class code" maxlength="6" required autocapitalize="characters" autocomplete="off">
-              <button class="btn" type="submit">Join</button>
-            </form>
-            <div class="bb-roster-pick" data-roster-pick hidden></div>
-          </details>
-
           <div class="link-card" data-link-card hidden>
             <p><b>One account for all Vistr games</b><br><small>Link your Player ID to a free Memoryq account. Your points and rating stay with you.</small></p>
             <button class="btn" type="button" data-action="link-mq">Link to Memoryq</button>
@@ -245,22 +231,6 @@
   </template>
 
 
-  <template id="t-blackboard">
-    <section class="screen narrow blackboard">
-      <header class="bar">
-        <span class="headline-sm">Blackboard</span>
-        <button class="link" type="button" data-action="bb-play">Play Vistr</button>
-      </header>
-      <p class="hint">Create a class, share its code with your students, then sort them into groups and set each group an assignment.</p>
-      <div class="bb-classes" data-bb-classes></div>
-      <form class="inline" data-form="bb-new-class">
-        <input name="name" placeholder="New class name" maxlength="80" required autocomplete="off">
-        <button class="btn primary" type="submit">Create class</button>
-      </form>
-      <p class="error" data-error></p>
-    </section>
-  </template>
-
   <template id="t-daily">
     <section class="screen narrow daily-screen">
       <header class="bar">
@@ -295,7 +265,6 @@
 
   <template id="t-game">
     <section class="screen game">
-      <div class="assignment-paused" data-assignment-paused hidden role="status">⏸ Paused by your teacher - it'll resume by itself.</div>
       <header class="scoreboard">
         <div class="score me"><span>You</span><b data-myscore>0</b></div>
         <div class="clock" data-clock>3:00</div>
@@ -366,10 +335,6 @@
         <button type="button" role="radio" data-lang="fr" lang="fr">Français</button>
         <button type="button" role="radio" data-lang="pt" lang="pt">Português</button>
         <button type="button" role="radio" data-lang="sw" lang="sw">Kiswahili</button>
-        <button type="button" role="radio" data-lang="tl" lang="tl">Filipino</button>
-        <button type="button" role="radio" data-lang="ar" lang="ar" dir="rtl">العربية</button>
-        <button type="button" role="radio" data-lang="zh" lang="zh">中文 <small class="lang-tag">EN</small></button>
-        <button type="button" role="radio" data-lang="hi" lang="hi">हिन्दी <small class="lang-tag">EN</small></button>
       </div>
       <p class="lang-note" data-lang-note hidden></p>
     </div>
