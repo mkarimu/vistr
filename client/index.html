@@ -30,7 +30,6 @@
 
   <template id="t-server">
     <section class="screen narrow">
-      <h1 class="wordmark" aria-label="Vistr"><span>V</span><span>i</span><span>s</span><span>t</span><span>r</span></h1>
       <p class="lead" data-message>Can't reach the game server.</p>
       <button class="btn primary" type="button" data-action="retry">Try again</button>
       <button class="btn" type="button" data-action="standalone">Play offline instead</button>
@@ -49,7 +48,6 @@
 
   <template id="t-signin">
     <section class="screen narrow signin">
-      <h1 class="wordmark" aria-label="Vistr"><span>V</span><span>i</span><span>s</span><span>t</span><span>r</span></h1>
       <h2 class="signin-title">Play online</h2>
       <div class="auth-card">
         <div class="auth-tabs" role="tablist" aria-label="Sign in or create an account">
@@ -207,19 +205,6 @@
           <form class="inline" data-form="request">
             <input name="code" placeholder="Player ID or username" maxlength="24" required aria-label="Player ID or username" autocapitalize="off" autocomplete="off">
             <button class="btn" type="submit">Send request</button>
-          </form>
-          <button class="link center" type="button" data-action="signout">Sign out of this device</button>
-          <p class="hint center">Signing out keeps your Player ID, points and rating. Sign in again any time with your ID or email.</p>
-          <button class="link center danger" type="button" data-action="delete-id">Delete my Player ID…</button>
-          <form class="delete-box" data-form="delete" hidden>
-            <p><b>Remove your Player ID?</b> You are signed out and your ID is set aside. An admin then deletes it for good, with your points, rating, top scores and review. Sign in again before that to keep everything.</p>
-            <label>Type your Player ID to confirm
-              <input name="code" inputmode="numeric" maxlength="4" required autocomplete="off" class="id-input">
-            </label>
-            <div class="delete-actions">
-              <button class="btn" type="button" data-action="keep-id">Keep my ID</button>
-              <button class="btn danger" type="submit">Remove my ID</button>
-            </div>
           </form>
         </div>
         <p class="error" data-error></p>
