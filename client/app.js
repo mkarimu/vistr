@@ -390,6 +390,11 @@
       if (!C || !isNative) return null;
       return C.Plugins?.AdMob || (C.registerPlugin ? C.registerPlugin('AdMob') : null);
     },
+    pluginInline() {
+      const C = window.Capacitor;
+      if (!C || !isNative) return null;
+      return C.Plugins?.VistrNativeAd || (C.registerPlugin ? C.registerPlugin('VistrNativeAd') : null);
+    },
     async init() {
       const cfg = window.VISTR_ADMOB, A = this.plugin();
       if (!cfg?.enabled || !A) return false;
@@ -410,6 +415,14 @@
           await A.showBanner({ adId: cfg.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0, isTesting: !!cfg.testing })
             .then(() => { this.bannerOn = true; document.body.classList.add('native-ads'); })
             .catch(() => {});
+        }
+        else if (cfg.nativeInline) {   // Native Advanced ad, rendered as the bottom strip by the VistrNativeAd plugin
+          const N = this.pluginInline();
+          if (N) {
+            await N.show({ adId: cfg.nativeInline, isTesting: !!cfg.testing })
+              .then(() => { this.bannerOn = true; document.body.classList.add('native-ads'); })
+              .catch(() => {});
+          }
         }
         this.on = !!cfg.interstitial;
         if (this.on) {
@@ -1910,6 +1923,36 @@
     });
   })();
 
+  // ───────────────────────── radio popup: quick Settings (sign out / delete ID / language / exit) ─────────────────────────
+  (() => {
+    const pop = document.querySelector('.radio-pop'); if (!pop) return;
+    const $p = sel => pop.querySelector(sel);
+    const rl = $p('[data-rlang]');
+    if (rl && !rl.options.length) {
+      [['en', 'English'], ['es', 'Español'], ['fr', 'Français'], ['pt', 'Português'], ['sw', 'Kiswahili'], ['tl', 'Filipino'], ['ar', 'العربية'], ['zh', '中文'], ['hi', 'हिन्दी']]
+        .forEach(([v, label]) => rl.add(new Option(label, v)));
+      rl.value = S.lang;
+      rl.onchange = () => setLang(rl.value);
+    }
+    const xbtn = $p('[data-action=exit-app]'); if (xbtn) xbtn.hidden = !isNative;
+    pop.addEventListener('click', e => {
+      const sbtn = e.target.closest('[data-action]'); const sa = sbtn?.dataset.action;
+      if (sa === 'signout') guard(async () => { await api('POST', '/api/auth/signout').catch(() => {}); pop.hidden = true; signedOut(); toast(t('Signed out. Your Player ID {p} is kept for next time.', { p: saved('vistr.lastId') })); });
+      if (sa === 'delete-id') { const df = $p('[data-form=delete]'); df.hidden = false; sbtn.hidden = true; df.code.focus(); }
+      if (sa === 'keep-id') { const df = $p('[data-form=delete]'); df.hidden = true; df.reset(); $p('[data-action=delete-id]').hidden = false; }
+      if (sa === 'exit-app') { try { window.Capacitor?.Plugins?.App?.exitApp(); } catch (_) {} }
+    });
+    $p('[data-form=delete]').onsubmit = e => {
+      e.preventDefault();
+      guard(async () => {
+        const df = $p('[data-form=delete]');
+        const r = await api('POST', '/api/account/delete', { code: df.code.value.trim() });
+        forgetPlayer(); pop.hidden = true;
+        toast(t('Player ID {p} is set aside to be removed. An admin deletes it for good; sign in again before then to keep it.', { p: r.deleted }));
+      });
+    };
+  })();
+
   // ───────────────────────── language ─────────────────────────
   // A round in progress keeps its language; a solo round that hasn't started is simply dropped.
   const langLocked = () => S.screen === 'game' || (S.screen === 'ready' && S.match?.mode === 'duo');
@@ -1918,6 +1961,7 @@
     const note = $('[data-lang-note]');
     if (note) { note.textContent = t('Finish or end this round first.'); note.hidden = !langLocked(); }
     $('.lang-chips')?.classList.toggle('locked', langLocked());
+    const rl = document.querySelector('[data-rlang]'); if (rl) { rl.value = S.lang; rl.disabled = langLocked(); }
   }
   async function setLang(l) {
     if (!E.LANGS[l] || l === S.lang) return;
