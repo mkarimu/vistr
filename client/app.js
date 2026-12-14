@@ -1960,10 +1960,9 @@
   // A round in progress keeps its language; a solo round that hasn't started is simply dropped.
   const langLocked = () => S.screen === 'game' || (S.screen === 'ready' && S.match?.mode === 'duo');
   function renderLangPicker() {
-    $$('[data-lang]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.lang === S.lang)));
     const note = $('[data-lang-note]');
     if (note) { note.textContent = t('Finish or end this round first.'); note.hidden = !langLocked(); }
-    $('.lang-chips')?.classList.toggle('locked', langLocked());
+    const ls = document.querySelector('[data-lang-select]'); if (ls) { ls.value = S.lang; ls.disabled = langLocked(); }
     const rl = document.querySelector('[data-rlang]'); if (rl) { rl.value = S.lang; rl.disabled = langLocked(); }
   }
   async function setLang(l) {
@@ -1984,7 +1983,7 @@
     if (S.mode === 'live' && S.token) { connectEvents(); checkIn(); }   // others see your new language
     toast(t('Language: {l}. Words are now in {l} too.', { l: E.LANGS[l].name }));
   }
-  $('#menu').addEventListener('click', e => { const b = e.target.closest('[data-lang]'); if (b) setLang(b.dataset.lang); });
+  $('[data-lang-select]')?.addEventListener('change', e => setLang(e.target.value));
 
   // Back from memoryq.com with a one-time code (#mq=...): swap it for a Vistr sign-in.
   const mqCode = (location.hash.match(/[#&]mq=([A-Za-z0-9_-]{20,})/) || [])[1];
