@@ -412,7 +412,10 @@
           this.privacyChoices = info?.privacyOptionsRequirementStatus === 'REQUIRED';
         } catch (_) {}
         if (cfg.banner) {   // no banner unit yet: the house banner keeps the bottom strip
-          await A.showBanner({ adId: cfg.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0, isTesting: !!cfg.testing })
+          // margin: 28 leaves the bottom 28px clear for the "Advertisement" label strip
+          // (.ad-native-label), so the real ad is never the very last thing at the screen edge
+          // with nothing marking it as an ad (AdMob "Ads Disguised as Content" policy).
+          await A.showBanner({ adId: cfg.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 28, isTesting: !!cfg.testing })
             .then(() => { this.bannerOn = true; document.body.classList.add('native-ads'); })
             .catch(() => {});
         }

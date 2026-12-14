@@ -516,8 +516,19 @@ dialog p { margin: 0; }
 @keyframes nudge { 50% { transform: scale(1.35); } }
 @media (prefers-reduced-motion: reduce) { .drum.hinted .nudge { animation: none; } }
 
-/* With AdMob on, the native banner sits over this reserved strip */
-body.native-ads .ad-banner { background: transparent; border-top: 0; }
+/* With AdMob on, the real Google-served ad sits over this reserved strip. We keep the
+   zone taller than usual and add an explicit "Advertisement" label in a strip of its own,
+   so the ad is never mistaken for app content (AdMob "Ads Disguised as Content" policy). */
+body.native-ads { --ad-h: 88px; }
+body.native-ads .ad-banner { background: transparent; }
+.ad-native-label {
+  display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+  height: 28px; padding-bottom: env(safe-area-inset-bottom);
+  align-items: center; justify-content: center;
+  font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: rgba(255,255,255,0.78); background: rgba(0,0,0,0.6); border-top: 1px solid rgba(255,255,255,0.15);
+}
+body.native-ads .ad-native-label { display: flex; }
 
 .privacy-link { font-size: 0.9rem; }
 
