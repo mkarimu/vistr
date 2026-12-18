@@ -167,6 +167,7 @@ function noteIdFailure(ip) {
 // server/data/ads.json is re-read when it changes, so the owner can edit ads live.
 const ADS_FILE = path.join(__dirname, 'data', 'ads.json');
 const AD_IMAGES = path.join(__dirname, 'data', 'ad-images');
+const PROFILE_IMAGES = path.join(__dirname, 'data', 'profile-images');
 let adsCache = { mtime: 0, data: null };
 function loadAds() {
   try {
@@ -446,9 +447,11 @@ function cors() {
   };
 }
 function readBody(req) {
+  // 300,000 bytes: normal requests are tiny; the one exception is a profile photo sent as a base64
+  // data URL (POST /api/profile/image), which this limit is sized to comfortably fit.
   return new Promise((resolve, reject) => {
     let s = '';
-    req.on('data', c => { s += c; if (s.length > 10_000) req.destroy(); });
+    req.on('data', c => { s += c; if (s.length > 300_000) req.destroy(); });
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(new Error('Bad JSON')); } });
     req.on('error', reject);
   });
@@ -484,6 +487,16 @@ function serveAdImage(res, url) {
     if (err) { res.writeHead(404, cors()); return res.end(); }
     const type = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' }[path.extname(file).toLowerCase()] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=300', ...cors() });
+    res.end(data);
+  });
+}
+function serveProfileImage(res, url) {
+  // path is /profile-images/<playerId>.jpg - playerId is a plain numeric id, nothing path-like ever reaches here from our own links
+  const file = path.normalize(path.join(PROFILE_IMAGES, decodeURIComponent(url.pathname.slice('/profile-images/'.length))));
+  if (!file.startsWith(PROFILE_IMAGES + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404, cors()); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=300', ...cors() });
     res.end(data);
   });
 }
@@ -995,6 +1008,57 @@ const routes = {
     const lang = langFrom(url.searchParams.get('lang'));
     send(res, 200, { level, intensity, lang, topTen: store.topTen(me.id, level, intensity, lang), board: store.levelBoard(level, intensity, lang) });
   },
+  // Leaderboards screen: one endpoint, a category picks which top-10 it returns. Always exactly 10 rows or fewer.
+  'GET /api/boards': async (req, res, { url }) => {
+    const cat = url.searchParams.get('cat') || 'daily';
+    if (cat === 'length') {
+      const level = Number(url.searchParams.get('len'));
+      if (!dict.LEVELS.includes(level)) return send(res, 400, { error: 'Pick a word length from 4 to 7.' });
+      const intensity = intensityFrom(url.searchParams.get('intensity'));
+      const lang = langFrom(url.searchParams.get('lang'));
+      const rows = store.levelBoard(level, intensity, lang).map(b => ({ code: b.playerCode, name: b.name, score: b.score }));
+      return send(res, 200, { cat, level, intensity, lang, rows });
+    }
+    if (cat === 'weekly') {
+      weekly.closeDue();
+      const today = weeklyMod.dayKey(Date.now()), start = weeklyMod.weekStart(today);
+      const rows = weeklyMod.standings(store.weeklyRows(), start).slice(0, 10).map(x => ({ code: x.code, name: x.name, score: x.total }));
+      return send(res, 200, { cat, rows });
+    }
+    if (cat === 'classroom') {
+      return send(res, 200, { cat, rows: [], note: 'Classroom standings are coming soon.' });
+    }
+    // default: today's Daily Challenge (the 4-word puzzle)
+    const day = weeklyMod.dayKey(Date.now());
+    const rows = daily.dayStanding(day).slice(0, 10).map(r => ({ code: r.code, name: r.name, score: r.lens }));
+    send(res, 200, { cat: 'daily', day, rows });
+  },
+  // Case-insensitive name search, for the "find a member" box. Always capped, never the whole player list.
+  'GET /api/members/search': async (req, res, { url }) => {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (q.length < 2) return send(res, 200, { results: [] });
+    send(res, 200, { results: store.searchPlayers(q, 20) });
+  },
+  'GET /api/members/profile': async (req, res, { url }) => {
+    const code = url.searchParams.get('code') || '';
+    const p = store.findPlayerByCode(code);
+    if (!p) return send(res, 404, { error: 'No such player.' });
+    send(res, 200, { profile: store.getProfile(p.id) });
+  },
+  'POST /api/profile': async (req, res, { me, body }) => {
+    send(res, 200, { profile: store.setProfile(me.id, body) });
+  },
+  'POST /api/profile/image': async (req, res, { me, body }) => {
+    const m = /^data:image\/(?:jpeg|png);base64,([a-zA-Z0-9+/=]+)$/.exec(body.image || '');
+    if (!m) return send(res, 400, { error: 'Send a photo as a JPEG or PNG.' });
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length > 220_000) return send(res, 400, { error: 'That photo is too large - please use a smaller one.' });
+    if (buf.length < 100) return send(res, 400, { error: 'That did not look like a photo.' });
+    fs.mkdirSync(PROFILE_IMAGES, { recursive: true });
+    fs.writeFileSync(path.join(PROFILE_IMAGES, me.code + '.jpg'), buf);
+    const imageUpdatedAt = store.setProfileImage(me.id, true);
+    send(res, 200, { ok: true, imageUpdatedAt });
+  },
 };
 const PUBLIC = new Set(['GET /api/admin/activity', 'GET /api/admin/report', 'GET /api/admin/players', 'GET /api/admin/guests', 'POST /api/guest/new', 'POST /api/guest/ping', 'GET /api/stats', 'POST /api/played', 'POST /api/contact', 'GET /api/contact/messages', 'GET /api/reviews', 'GET /api/reviews/all', 'GET /api/health', 'POST /api/auth/register', 'POST /api/auth/id', 'POST /api/auth/memoryq', 'POST /api/admin/player', 'POST /api/admin/player/assign', 'POST /api/admin/player/pause', 'POST /api/admin/player/delete', 'GET /api/ads', 'POST /api/ads/event', 'GET /api/ads/stats']);
 
@@ -1002,6 +1066,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (req.method === 'OPTIONS') { res.writeHead(204, cors()); return res.end(); }
   if (url.pathname.startsWith('/ad-images/')) return serveAdImage(res, url);
+  if (url.pathname.startsWith('/profile-images/')) return serveProfileImage(res, url);
   if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
   if (url.pathname.startsWith('/api/draft/')) { await draft.handle(req, res, url, send, readBody); return; }   // Vistr Draft away play (guests allowed)
   const key = `${req.method} ${url.pathname}`;

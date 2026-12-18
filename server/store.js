@@ -220,7 +220,7 @@ function topTen(playerId, level, intensity = 'intermediate', lang = 'en') {
 }
 
 // All-time board: each player's single best game at the level.
-function levelBoard(level, intensity = 'intermediate', lang = 'en', limit = 20) {
+function levelBoard(level, intensity = 'intermediate', lang = 'en', limit = 10) {
   const best = new Map();
   for (const r of db.results) {
     if (r.level !== level || intensityOf(r) !== intensity || langOf(r) !== lang) continue;
@@ -505,6 +505,45 @@ function setName(id, name) {
 }
 function noteSignIn(id, ip) { const p = db.players[id]; if (p) { p.lastIp = ip || p.lastIp; p.lastSignIn = Date.now(); save('players'); } }
 
+// Member search (case-insensitive substring on the name they've set) and profiles: a photo plus a
+// few voluntary, self-written fields (location, hobbies, favourite food, education, occupation).
+// Anyone signed in can look a member up and view their profile; only the member can edit their own.
+const PROFILE_FIELDS = ['location', 'hobbies', 'food', 'education', 'occupation'];
+function searchPlayers(query, limit = 20) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  for (const p of Object.values(db.players)) {
+    if (p.paused || !p.name || !p.name.toLowerCase().includes(q)) continue;
+    out.push({ code: p.code, name: p.name, hasImage: !!(p.profile && p.profile.hasImage) });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+function getProfile(id) {
+  const p = db.players[id]; if (!p) return null;
+  const pr = p.profile || {};
+  const out = { code: p.code, name: p.name || '', hasImage: !!pr.hasImage, imageUpdatedAt: pr.imageUpdatedAt || 0 };
+  for (const f of PROFILE_FIELDS) out[f] = pr[f] || '';
+  return out;
+}
+function setProfile(id, patch) {
+  const p = db.players[id]; if (!p) return null;
+  const pr = p.profile = p.profile || {};
+  for (const f of PROFILE_FIELDS) if (patch && patch[f] !== undefined) {
+    pr[f] = String(patch[f] || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 200);
+  }
+  save('players');
+  return getProfile(id);
+}
+function setProfileImage(id, hasImage) {
+  const p = db.players[id]; if (!p) return 0;
+  const pr = p.profile = p.profile || {};
+  pr.hasImage = !!hasImage; pr.imageUpdatedAt = Date.now();
+  save('players');
+  return pr.imageUpdatedAt;
+}
+
 // The player asked to be removed (Delete my Player ID): nothing is deleted yet. The account is set aside,
 // signed out everywhere, and waits for an admin to delete it for good. Signing in again cancels the request.
 function requestDeletion(id) {
@@ -609,4 +648,5 @@ module.exports = {
   findPlayerByEmail, findPlayerByCode, findPlayerByName, getPlayer, createPlayer,
   createSession, revokeOtherSessions, requestDeletion, cancelDeletion, newGuest, guestPing, playerLitePing, claimGuest, pruneGuests, guestList, playerForToken, deleteSession, addResult, topTen, levelBoard,
   findPlayerByMq, linkMq, createAdminSession, adminSessionOk, setCode, setPaused,
+  searchPlayers, getProfile, setProfile, setProfileImage,
 };

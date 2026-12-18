@@ -1796,6 +1796,162 @@
   };
 
   // ───────────────────────── reviews ─────────────────────────
+  // Resizes an image file down to a small square-ish JPEG data URL before it goes to the server,
+  // so a profile photo upload is always a few tens of KB, not whatever the camera produced.
+  function resizeImageToDataUrl(file, maxDim, quality) {
+    return new Promise((resolve, reject) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        try { resolve(c.toDataURL('image/jpeg', quality)); } catch (e) { reject(e); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('That did not look like a photo.'))); };
+      img.src = url;
+    });
+  }
+
+  // ───────────────────────── leaderboards & member search ─────────────────────────
+  const Boards = {
+    view: 'list', cat: 'daily', len: 5, intensity: 'intermediate', profileCode: null, body: null, searchTimer: null,
+    CAT_LABELS: { daily: 'Daily Challenge, top 10', length: 'Top scores by word length', weekly: 'Weekly Champions, top 10', classroom: 'Classroom' },
+    FIELD_LABELS: { location: 'Location', hobbies: 'Hobbies', food: 'Favourite food', education: 'Education', occupation: 'Career / occupation' },
+    async render(body) {
+      this.body = body; this.view = 'list'; this.profileCode = null;   // reset to the list view, even on a repeat open
+      body.innerHTML = `
+        <div class="boards-list">
+          <div class="boards-search">
+            <input type="search" class="boards-search-input" data-member-q placeholder="${esc(t('Search members by name'))}" aria-label="${esc(t('Search members by name'))}">
+            <ul class="boards-search-results" data-member-results hidden></ul>
+          </div>
+          <div class="boards-cats">
+            <select data-board-cat aria-label="${esc(t('Leaderboard category'))}">
+              ${Object.entries(this.CAT_LABELS).map(([v, label]) => `<option value="${v}">${esc(t(label))}</option>`).join('')}
+            </select>
+            <span class="boards-sub" data-board-sub hidden>
+              <select data-board-len aria-label="${esc(t('Word length'))}">
+                ${[4, 5, 6, 7].map(n => `<option value="${n}">${esc(t('{n} letters', { n }))}</option>`).join('')}
+              </select>
+              <select data-board-int aria-label="${esc(t('Difficulty'))}">
+                <option value="easy">${esc(t('Easy'))}</option>
+                <option value="intermediate">${esc(t('Intermediate'))}</option>
+                <option value="hard">${esc(t('Hard'))}</option>
+              </select>
+            </span>
+          </div>
+          <div class="boards-content" data-board-content></div>
+        </div>
+        <div class="boards-profile" data-board-profile hidden></div>`;
+      const catSel = $('[data-board-cat]', body), sub = $('[data-board-sub]', body),
+        lenSel = $('[data-board-len]', body), intSel = $('[data-board-int]', body),
+        qInput = $('[data-member-q]', body), results = $('[data-member-results]', body);
+      catSel.value = this.cat; lenSel.value = String(this.len); intSel.value = this.intensity;
+      sub.hidden = this.cat !== 'length';
+      catSel.onchange = () => { this.cat = catSel.value; sub.hidden = this.cat !== 'length'; this.loadCategory(); };
+      lenSel.onchange = () => { this.len = Number(lenSel.value); this.loadCategory(); };
+      intSel.onchange = () => { this.intensity = intSel.value; this.loadCategory(); };
+      qInput.oninput = () => {
+        clearTimeout(this.searchTimer);
+        const q = qInput.value;
+        if (q.trim().length < 2) { results.hidden = true; results.innerHTML = ''; return; }
+        this.searchTimer = setTimeout(() => this.search(q), 300);
+      };
+      results.onclick = e => { const li = e.target.closest('[data-code]'); if (li) this.showProfile(li.dataset.code); };
+      await this.loadCategory();
+    },
+    async loadCategory() {
+      const content = $('[data-board-content]', this.body);
+      content.innerHTML = `<p class="hint">${t('Loading…')}</p>`;
+      try {
+        const qs = this.cat === 'length' ? `cat=length&len=${this.len}&intensity=${this.intensity}&lang=${S.lang}` : `cat=${this.cat}`;
+        const r = await api('GET', `/api/boards?${qs}`);
+        if (r.note) { content.innerHTML = `<p class="hint">${esc(t(r.note))}</p>`; return; }
+        content.innerHTML = r.rows.length
+          ? `<ol class="board-list" data-board-rows>${r.rows.map(row => `<li data-code="${esc(row.code)}"><span>${esc(row.name || t('Player {p}', { p: row.code }))}</span><b>${row.score}</b></li>`).join('')}</ol>`
+          : `<p class="hint">${t('No results yet.')}</p>`;
+        $('[data-board-rows]', content)?.addEventListener('click', e => { const li = e.target.closest('[data-code]'); if (li) this.showProfile(li.dataset.code); });
+      } catch (e) { content.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    },
+    async search(q) {
+      const results = $('[data-member-results]', this.body);
+      try {
+        const r = await api('GET', `/api/members/search?q=${encodeURIComponent(q)}`);
+        results.hidden = false;
+        results.innerHTML = r.results.length
+          ? r.results.map(m => `<li data-code="${esc(m.code)}">${esc(m.name)}</li>`).join('')
+          : `<li class="meta">${t('No members found.')}</li>`;
+      } catch (_) { results.hidden = true; }
+    },
+    async showProfile(code) {
+      const listWrap = $('.boards-list', this.body), profWrap = $('.boards-profile', this.body);
+      this.view = 'profile'; this.profileCode = code;
+      listWrap.hidden = true; profWrap.hidden = false;
+      profWrap.innerHTML = `<p class="hint">${t('Loading…')}</p>`;
+      try {
+        const r = await api('GET', `/api/members/profile?code=${encodeURIComponent(code)}`);
+        const p = r.profile, mine = S.player && S.player.code === p.code;
+        const img = p.hasImage ? `${S.server.replace(/\/$/, '')}/profile-images/${encodeURIComponent(p.code)}.jpg?v=${p.imageUpdatedAt}` : null;
+        profWrap.innerHTML = `
+          <div class="profile-head">
+            <div class="profile-photo${img ? '' : ' empty'}" data-profile-photo>${img ? `<img src="${esc(img)}" alt="">` : '👤'}</div>
+            ${mine ? `<label class="btn small profile-photo-pick">${t('Change photo')}<input type="file" accept="image/*" hidden data-profile-photo-input></label>` : ''}
+            <h2>${esc(p.name || t('Player {p}', { p: p.code }))}</h2>
+            <p class="meta">${t('Player {p}', { p: p.code })}</p>
+          </div>
+          <dl class="profile-fields">
+            ${Object.entries(this.FIELD_LABELS).map(([f, label]) => `
+              <div class="profile-field">
+                <dt>${esc(t(label))}</dt>
+                <dd>${mine
+                  ? `<input type="text" maxlength="200" data-profile-field="${f}" value="${esc(p[f])}" placeholder="${esc(t(label))}">`
+                  : `<span>${esc(p[f]) || '—'}</span>`}</dd>
+              </div>`).join('')}
+          </dl>
+          ${mine ? `<p class="profile-save-note" data-profile-save-note hidden>${esc(t('Saved'))}</p>` : ''}`;
+        if (mine) this.bindProfileEditing(profWrap);
+      } catch (e) { profWrap.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    },
+    bindProfileEditing(profWrap) {
+      const note = $('[data-profile-save-note]', profWrap);
+      profWrap.querySelectorAll('[data-profile-field]').forEach(inp => {
+        let saveTimer;
+        inp.addEventListener('input', () => {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(async () => {
+            try {
+              await api('POST', '/api/profile', { [inp.dataset.profileField]: inp.value });
+              if (note) { note.hidden = false; clearTimeout(note._t); note._t = setTimeout(() => { note.hidden = true; }, 1500); }
+            } catch (_) { /* tries again on the next edit */ }
+          }, 600);
+        });
+      });
+      const fileInput = $('[data-profile-photo-input]', profWrap);
+      if (fileInput) fileInput.onchange = async () => {
+        const file = fileInput.files && fileInput.files[0]; if (!file) return;
+        try {
+          const dataUrl = await resizeImageToDataUrl(file, 256, 0.82);
+          await api('POST', '/api/profile/image', { image: dataUrl });
+          const photoEl = $('[data-profile-photo]', profWrap);
+          photoEl.classList.remove('empty'); photoEl.innerHTML = `<img src="${esc(dataUrl)}" alt="">`;
+          toast(t('Photo saved.'));
+        } catch (e) { toast(e.message || t('Could not save that photo.')); }
+      };
+    },
+    // Returns true if it handled the back-tap itself (profile -> list); false means the caller should
+    // close the whole screen instead.
+    onBack() {
+      if (this.view !== 'profile' || !this.body) return false;
+      this.view = 'list'; this.profileCode = null;
+      const listWrap = $('.boards-list', this.body), profWrap = $('.boards-profile', this.body);
+      if (profWrap) profWrap.hidden = true;
+      if (listWrap) listWrap.hidden = false;
+      return true;
+    },
+  };
+
   const Reviews = {
     picked: 0,
     stars: n => '★'.repeat(n) + '☆'.repeat(5 - n),
@@ -1857,7 +2013,7 @@
   // About, How to play, Privacy and Terms are plain pages (also published on the
   // server for Google Play); the menu shows them inside the app, so they work offline.
   const Menu = {
-    titles: { about: 'About Vistr', 'how-to': 'How to play', privacy: 'Privacy & policies', terms: 'Terms & conditions', contact: 'Contact us', reviews: 'Reviews' },
+    titles: { about: 'About Vistr', 'how-to': 'How to play', privacy: 'Privacy & policies', terms: 'Terms & conditions', contact: 'Contact us', reviews: 'Reviews', leaderboards: 'Leaderboards & members' },
     open() {
       const m = $('#menu');
       renderLangPicker();
@@ -1871,6 +2027,7 @@
       if (!r.open) r.show();            // not modal: the top bar stays usable above it
       r.dataset.page = name;
       if (name === 'reviews') return Reviews.render(body);
+      if (name === 'leaderboards') return Boards.render(body);
       try {
         // About and How to play exist in every language; the others are shared pages.
         const own = (name === 'about' || name === 'how-to') && S.lang !== 'en' ? `${name}.${S.lang}.html` : null;
@@ -1917,7 +2074,10 @@
     });
     reader.addEventListener('click', e => {
       if (e.target.closest('[data-close]')) return reader.close();
-      if (e.target.closest('[data-back]')) { reader.close(); return Menu.open(); }
+      if (e.target.closest('[data-back]')) {
+        if (reader.dataset.page === 'leaderboards' && Boards.onBack()) return;
+        reader.close(); return Menu.open();
+      }
       const a = e.target.closest('a[href]'); if (!a) return;
       const href = a.getAttribute('href');
       const own = href.match(/^([\w-]+)\.html$/);
