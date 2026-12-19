@@ -742,6 +742,7 @@
 
   function showHome() {
     mount('home', 'home');
+    bindMemberSearchBox(app);
     let wLen = null, wInt = null;   // the two scroll pickers (they drive the hidden buttons below)
     const pickIntensity = name => {
       S.intensity = name; saved('vistr.intensity', name); if (wInt) wInt.set(name);
@@ -1612,6 +1613,7 @@
     const m = d.match;
     S.match = null; S.game = null;
     mount('results', 'results');
+    bindMemberSearchBox(app);
     const me = m.players.find(p => p.me), opp = m.players.find(p => !p.me);
     const title = !opp ? t('You scored {n}', { n: me.score })
       : me.score > opp.score ? t('You won, {a} to {b}', { a: me.score, b: opp.score })
@@ -1812,6 +1814,36 @@
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('That did not look like a photo.'))); };
       img.src = url;
     });
+  }
+
+  // A compact member-search box embedded directly on the Home and Results screens (not just the
+  // hamburger menu), so it's visible to everyone without digging into the menu. Picking a result
+  // opens the full Leaderboards & members screen straight to that person's profile.
+  function bindMemberSearchBox(root) {
+    const box = $('[data-member-search]', root || document); if (!box) return;
+    const qInput = $('[data-member-q]', box), results = $('[data-member-results]', box);
+    let timer;
+    qInput.oninput = () => {
+      clearTimeout(timer);
+      const q = qInput.value;
+      if (q.trim().length < 2) { results.hidden = true; results.innerHTML = ''; return; }
+      timer = setTimeout(async () => {
+        try {
+          const r = await api('GET', `/api/members/search?q=${encodeURIComponent(q)}`);
+          results.hidden = false;
+          results.innerHTML = r.results.length
+            ? r.results.map(m => `<li data-code="${esc(m.code)}">${esc(m.name)}</li>`).join('')
+            : `<li class="meta">${t('No members found.')}</li>`;
+        } catch (_) { results.hidden = true; }
+      }, 300);
+    };
+    results.onclick = async e => {
+      const li = e.target.closest('[data-code]'); if (!li) return;
+      const code = li.dataset.code;
+      results.hidden = true; qInput.value = '';
+      await Menu.page('leaderboards');
+      Boards.showProfile(code);
+    };
   }
 
   // ───────────────────────── leaderboards & member search ─────────────────────────
