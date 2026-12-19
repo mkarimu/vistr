@@ -1135,8 +1135,9 @@
     }
     try {
       const r = await api('GET', `/api/scores?level=${level}&intensity=${S.intensity}&lang=${S.lang}`);
-      el.innerHTML = boardHtml(t('Your top 10, {n} letters, {i}', { n: level, i: ilabel(S.intensity) }), r.topTen.map(x => ({ name: fmtDate(x.finishedAt), score: x.score, mine: x.finishedAt === mineHighlight })), t('Your best games will show here.'))
-        + boardHtml(t('All-time, {n} letters, {i}', { n: level, i: ilabel(S.intensity) }), r.board.map(b => ({ name: who(b.playerCode, b.name), score: b.score, mine: b.playerCode === S.player?.code })), t('No games yet at this level.'));
+      // All-time (every player) moved to the Leaderboards screen, under "Top scores by word length" -
+      // this stays personal-only so it isn't shown twice.
+      el.innerHTML = boardHtml(t('Your top 10, {n} letters, {i}', { n: level, i: ilabel(S.intensity) }), r.topTen.map(x => ({ name: fmtDate(x.finishedAt), score: x.score, mine: x.finishedAt === mineHighlight })), t('Your best games will show here.'));
     } catch (e) { el.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
   }
   function boardHtml(title, rows, empty) {
@@ -1630,12 +1631,13 @@
       ${mine?.chain?.length > 1 ? `<p class="words">${mine.chain.map(esc).join(' › ')}</p>` : ''}
       ${d.record ? recordLine(d.record) : ''}`;
     if (d.record) S.record = null;   // home fetches the fresh one
-    $('[data-boards]').innerHTML = boardHtml(t('Your top 10, {n} letters, {i}', { n: m.level, i: ilabel(m.intensity) }), d.topTen.map(x => ({ name: fmtDate(x.finishedAt), score: x.score, mine: x === mine })), t('No games saved yet.'))
-      + (d.local ? '' : boardHtml(t('All-time, {n} letters, {i}', { n: m.level, i: ilabel(m.intensity) }), d.board.map(b => ({ name: who(b.playerCode, b.name), score: b.score, mine: b.playerCode === S.player?.code })), t('No games yet.')));
+    // All-time (every player) moved to the Leaderboards screen, under "Top scores by word length".
+    $('[data-boards]').innerHTML = boardHtml(t('Your top 10, {n} letters, {i}', { n: m.level, i: ilabel(m.intensity) }), d.topTen.map(x => ({ name: fmtDate(x.finishedAt), score: x.score, mine: x === mine })), t('No games saved yet.'));
     app.onclick = e => {
       const a = e.target.closest('[data-action]')?.dataset.action;
       if (a === 'home') showHome();
       if (a === 'again') { if (m.mode === 'duo') showHome(); else guard(() => startSolo(m.level)); }
+      if (a === 'page') Menu.page(e.target.closest('[data-action]').dataset.page);
     };
   }
 
